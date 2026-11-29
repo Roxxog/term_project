@@ -10,6 +10,7 @@ const emit = defineEmits<{
   changeColor: [color: NodeColor]
   changeTitleColor: [color: NodeTitleColor]
   move: [x: number, y: number]
+  moveEnd: []
   select: []
   open: []
   delete: []
@@ -55,6 +56,7 @@ function stopDrag(event: PointerEvent) {
   if (dragStart.value?.pointerId !== event.pointerId) return
 
   if (event.type === 'pointerup' && !isDragging.value) emit('select')
+  if (isDragging.value) emit('moveEnd')
   dragStart.value = null
   isDragging.value = false
 }

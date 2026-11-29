@@ -1,0 +1,49 @@
+import { collection, deleteDoc, doc, getDocs, setDoc, updateDoc } from 'firebase/firestore'
+import { db } from '../firebase'
+import { Node, nodeColors, nodeTitleColors } from './Node'
+
+export type NodeChanges = Partial<Pick<Node, 'title' | 'description' | 'x' | 'y' | 'color' | 'titleColor'>>
+
+function nodeCollection(uid: string) {
+  return collection(db, 'users', uid, 'nodes')
+}
+
+export function createNode(uid: string) {
+  return new Node(doc(nodeCollection(uid)).id)
+}
+
+export async function loadNodes(uid: string) {
+  const snapshot = await getDocs(nodeCollection(uid))
+
+  return snapshot.docs.map((document) => {
+    const data = document.data()
+    const node = new Node(document.id)
+    node.title = typeof data.title === 'string' ? data.title : ''
+    node.description = typeof data.description === 'string' ? data.description : ''
+    node.x = Number.isFinite(data.x) ? data.x : 0
+    node.y = Number.isFinite(data.y) ? data.y : 0
+    node.color = nodeColors.find((color) => color.value === data.color)?.value ?? node.color
+    node.titleColor = nodeTitleColors.find((color) => color.value === data.titleColor)?.value ?? node.titleColor
+    node.isEditingTitle = false
+    return node
+  })
+}
+
+export function saveNode(uid: string, node: Node) {
+  return setDoc(doc(nodeCollection(uid), node.id), {
+    title: node.title,
+    description: node.description,
+    x: node.x,
+    y: node.y,
+    color: node.color,
+    titleColor: node.titleColor,
+  })
+}
+
+export function removeNode(uid: string, id: string) {
+  return deleteDoc(doc(nodeCollection(uid), id))
+}
+
+export function updateNode(uid: string, id: string, changes: NodeChanges) {
+  return updateDoc(doc(nodeCollection(uid), id), changes)
+}

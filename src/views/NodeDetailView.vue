@@ -1,12 +1,23 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { ref } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import type { Node } from '../models/Node'
 
 const props = defineProps<{ node?: Node }>()
+const emit = defineEmits<{ saveDescription: [description: string] }>()
 
-const description = computed({
-  get: () => props.node?.description ?? '',
-  set: (value: string) => props.node?.setDescription(value),
+const description = ref(props.node?.description ?? '')
+
+function saveOnExit() {
+  const node = props.node
+  if (node && description.value !== node.description) {
+    emit('saveDescription', description.value)
+  }
+}
+
+onBeforeRouteLeave(saveOnExit)
+onBeforeRouteUpdate((to, from) => {
+  if (to.params.nodeId !== from.params.nodeId) saveOnExit()
 })
 </script>
 

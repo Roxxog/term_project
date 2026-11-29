@@ -19,7 +19,7 @@ export const nodeTitleColors = [
 export type NodeTitleColor = (typeof nodeTitleColors)[number]['value']
 
 export class Node {
-  readonly id: number
+  readonly id: string
   title = ''
   description = ''
   draftTitle = ''
@@ -29,7 +29,7 @@ export class Node {
   color: NodeColor = nodeColors[0].value
   titleColor: NodeTitleColor = nodeTitleColors[0].value
 
-  constructor(id: number) {
+  constructor(id: string) {
     this.id = id
   }
 
