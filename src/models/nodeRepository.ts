@@ -29,7 +29,7 @@ export async function loadNodes(uid: string) {
   })
 }
 
-export function saveNode(uid: string, node: Node) {
+export function saveNode(uid: string, node: Node, changes: NodeChanges) {
   return setDoc(doc(nodeCollection(uid), node.id), {
     title: node.title,
     description: node.description,
@@ -37,6 +37,7 @@ export function saveNode(uid: string, node: Node) {
     y: node.y,
     color: node.color,
     titleColor: node.titleColor,
+    ...changes,
   })
 }
 

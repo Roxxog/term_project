@@ -52,17 +52,19 @@ watch(uid, async (owner, _previous, onCleanup) => {
 
 async function persistNode(node: Node, changes: NodeChanges) {
   const owner = uid.value
-  if (!owner || deleting.has(node.id)) return
+  if (!owner || deleting.has(node.id)) return false
 
   try {
     if (savedNodeIds.has(node.id)) await updateNode(owner, node.id, changes)
-    else await saveNode(owner, node)
+    else await saveNode(owner, node, changes)
 
     if (uid.value === owner && !deleting.has(node.id)) {
       savedNodeIds.add(node.id)
     }
+    return true
   } catch {
     if (uid.value === owner) writeError.value = '노드를 저장하지 못했습니다. 네트워크와 접근 권한을 확인한 뒤 변경을 다시 시도해 주세요.'
+    return false
   }
 }
 
@@ -82,11 +84,10 @@ function changeTitleColor(node: Node, color: NodeTitleColor) {
   void persistNode(node, { titleColor: color })
 }
 
-function saveDescription(description: string) {
-  const node = activeNode.value
-  if (!node) return
-  node.setDescription(description)
-  void persistNode(node, { description })
+async function saveDescription(node: Node, description: string) {
+  const saved = await persistNode(node, { description })
+  if (saved) node.setDescription(description)
+  return saved
 }
 
 function addNode() {
@@ -240,7 +241,8 @@ function openNode(node: Node) {
       v-if="Component && !loading && !loadFailed"
       :key="String(route.params.nodeId)"
       :node="activeNode"
-      @save-description="saveDescription"
+      :owner-id="uid"
+      :save-description="saveDescription"
     />
   </RouterView>
   <p v-if="loadFailed" class="storage-status" role="alert">노드를 불러오지 못했습니다. 설정을 확인하고 새로고침해 주세요.</p>

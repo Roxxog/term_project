@@ -1,24 +1,77 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import type { Node } from '../models/Node'
 
-const props = defineProps<{ node?: Node }>()
-const emit = defineEmits<{ saveDescription: [description: string] }>()
+const props = defineProps<{
+  node?: Node
+  ownerId?: string
+  saveDescription: (node: Node, description: string) => Promise<boolean>
+}>()
 
-const description = ref(props.node?.description ?? '')
+const draftKey = props.ownerId && props.node
+  ? `node-description:${props.ownerId}:${props.node.id}`
+  : undefined
+const description = ref(readDraft() ?? props.node?.description ?? '')
+let saveTimer: ReturnType<typeof setTimeout> | undefined
+let saving: string | undefined
+let saveRequest = 0
 
-function saveOnExit() {
-  const node = props.node
-  if (node && description.value !== node.description) {
-    emit('saveDescription', description.value)
+function readDraft() {
+  try {
+    return draftKey ? localStorage.getItem(draftKey) : null
+  } catch {
+    return null
   }
 }
 
-onBeforeRouteLeave(saveOnExit)
+function saveDraft(value: string | null) {
+  if (!draftKey) return
+
+  try {
+    if (value === null) localStorage.removeItem(draftKey)
+    else localStorage.setItem(draftKey, value)
+  } catch {
+    // Firestore can still save when browser storage is unavailable.
+  }
+}
+
+async function saveDescriptionIfChanged() {
+  clearTimeout(saveTimer)
+  const node = props.node
+  const value = description.value
+  if (!node || value === saving) return
+  if (saving === undefined && value === node.description) {
+    if (readDraft() === value) saveDraft(null)
+    return
+  }
+
+  saving = value
+  const request = ++saveRequest
+  const saved = await props.saveDescription(node, value)
+  if (request !== saveRequest) return
+
+  saving = undefined
+  if (saved && readDraft() === value) saveDraft(null)
+}
+
+function queueSave() {
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => void saveDescriptionIfChanged(), 700)
+}
+
+watch(description, (value) => {
+  saveDraft(value)
+  queueSave()
+}, { flush: 'sync' })
+
+if (readDraft() !== null) queueSave()
+
+onBeforeRouteLeave(() => { void saveDescriptionIfChanged() })
 onBeforeRouteUpdate((to, from) => {
-  if (to.params.nodeId !== from.params.nodeId) saveOnExit()
+  if (to.params.nodeId !== from.params.nodeId) void saveDescriptionIfChanged()
 })
+onBeforeUnmount(() => clearTimeout(saveTimer))
 </script>
 
 <template>
