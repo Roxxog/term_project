@@ -1,0 +1,75 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { expect, it, vi } from 'vitest'
+import { Node } from '../models/Node'
+import HomeView from '../views/HomeView.vue'
+
+vi.mock('../auth', async () => {
+  const { ref } = await import('vue')
+  return { currentUser: ref({ uid: 'owner' }) }
+})
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ name: 'home', params: {} }),
+  useRouter: () => ({ push: vi.fn() }),
+}))
+vi.mock('../models/nodeRepository', () => ({
+  loadNodes: async () => ['a', 'b'].map((id, index) => {
+    const node = new Node(id)
+    node.draftTitle = id
+    node.confirmTitle()
+    node.moveTo(index * 100, 0)
+    return node
+  }),
+  createNode: vi.fn(),
+  removeNode: vi.fn(),
+  saveNode: vi.fn(),
+  updateNode: vi.fn(),
+}))
+
+it('previews a connection, cancels with Escape or a blank click, and confirms a target click', async () => {
+  const wrapper = mount(HomeView, { global: { stubs: { RouterView: true } } })
+  try {
+    await flushPromises()
+    const source = wrapper.get('[aria-label="a"]')
+    const target = wrapper.get('[aria-label="b"]')
+    const workspace = wrapper.get('.workspace')
+    const preview = '.node-connections__preview'
+
+    async function startConnection() {
+      await source.trigger('keydown', { key: 'Enter' })
+      const button = wrapper.findAll('.node-actions button').find((item) => item.text() === '연결')
+      expect(button).toBeDefined()
+      await button!.trigger('click')
+      await workspace.trigger('pointermove', { clientX: 40, clientY: 20 })
+      expect(wrapper.get(preview).attributes('x2')).toBe('40')
+      expect(wrapper.get(preview).attributes('y2')).toBe('20')
+    }
+
+    await startConnection()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.find('svg line').exists()).toBe(false)
+
+    await startConnection()
+    await workspace.trigger('click')
+    expect(wrapper.find('svg line').exists()).toBe(false)
+
+    await startConnection()
+    await target.trigger('click')
+    expect(wrapper.find(preview).exists()).toBe(false)
+    expect(wrapper.get('svg line').attributes('x2')).toBe('100')
+    expect(wrapper.find('.node-actions').exists()).toBe(false)
+
+    await startConnection()
+    await target.trigger('click')
+    expect(wrapper.findAll('svg line:not(.node-connections__preview)')).toHaveLength(1)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    await target.trigger('keydown', { key: 'Enter' })
+    await wrapper.get('[aria-label="노드 삭제"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('svg line').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+  }
+})

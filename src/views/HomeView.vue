@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BoxNode from '../components/BoxNode.vue'
+import NodeConnectionsLayer from '../components/NodeConnectionsLayer.vue'
+import { useNodeConnections } from '../composables/useNodeConnections'
 import { currentUser } from '../auth'
 import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
 import { createNode, loadNodes, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
@@ -16,6 +18,9 @@ const deleting = new Set<string>()
 const savedNodeIds = new Set<string>()
 const workspace = ref<HTMLElement | null>(null)
 const canvas = ref<HTMLElement | null>(null)
+const nodeConnections = useNodeConnections()
+const { connections, sourceId } = nodeConnections
+const pointerOffset = ref<{ x: number; y: number } | null>(null)
 const viewX = ref(0)
 const viewY = ref(0)
 const zoom = ref(1)
@@ -25,11 +30,47 @@ const route = useRoute()
 const router = useRouter()
 const isNodeDetail = computed(() => route.name === 'node-detail')
 const activeNode = computed(() => nodes.value.find((node) => node.id === route.params.nodeId))
+const connectionPointer = computed(() => {
+  const offset = pointerOffset.value
+  return offset && {
+    x: (offset.x - viewX.value) / zoom.value,
+    y: (offset.y - viewY.value) / zoom.value,
+  }
+})
+
+function updateConnectionPointer(event: MouseEvent) {
+  if (!sourceId.value || !workspace.value) return
+  const bounds = workspace.value.getBoundingClientRect()
+  pointerOffset.value = {
+    x: event.clientX - bounds.left - bounds.width / 2,
+    y: event.clientY - bounds.top - bounds.height / 2,
+  }
+}
+
+function startConnection(node: Node, event: MouseEvent) {
+  finishEditingOnWorkspaceClick()
+  pointerOffset.value = null
+  nodeConnections.start(node.id)
+  if (event.detail !== 0) updateConnectionPointer(event)
+}
+
+function handleEscape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !sourceId.value) return
+  event.preventDefault()
+  nodeConnections.cancel()
+}
+
+onMounted(() => window.addEventListener('keydown', handleEscape))
+onUnmounted(() => window.removeEventListener('keydown', handleEscape))
+watch(isNodeDetail, (detail) => {
+  if (detail) nodeConnections.cancel()
+})
 
 watch(uid, async (owner, _previous, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
   nodes.value = []
+  nodeConnections.reset()
   savedNodeIds.clear()
   selectedNodeId.value = null
   loadFailed.value = false
@@ -99,7 +140,7 @@ function addNode() {
 }
 
 function startPan(event: PointerEvent) {
-  if (event.button !== 0 || panStart.value || !workspace.value) return
+  if (sourceId.value || event.button !== 0 || panStart.value || !workspace.value) return
 
   workspace.value.setPointerCapture(event.pointerId)
   panStart.value = { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
@@ -145,7 +186,7 @@ function fitNodes() {
 
   const bounds = workspace.value.getBoundingClientRect()
   const origin = canvas.value.getBoundingClientRect()
-  const boxes = Array.from(canvas.value.children, (element) => element.getBoundingClientRect())
+  const boxes = Array.from(canvas.value.querySelectorAll('.box-node'), (element) => element.getBoundingClientRect())
   const left = Math.min(...boxes.map((box) => box.left))
   const right = Math.max(...boxes.map((box) => box.right))
   const top = Math.min(...boxes.map((box) => box.top))
@@ -172,6 +213,7 @@ async function deleteNode(id: string) {
     if (uid.value !== owner) return
     savedNodeIds.delete(id)
     nodes.value = nodes.value.filter((node) => node.id !== id)
+    nodeConnections.removeNode(id)
     if (selectedNodeId.value === id) selectedNodeId.value = null
   } catch {
     if (uid.value === owner) writeError.value = '노드를 삭제하지 못했습니다. 다시 시도해 주세요.'
@@ -198,10 +240,11 @@ function openNode(node: Node) {
     v-show="!isNodeDetail"
     ref="workspace"
     class="workspace"
-    :class="{ 'workspace--panning': isPanning }"
+    :class="{ 'workspace--panning': isPanning, 'workspace--connecting': sourceId }"
     aria-label="학습 작업 공간"
     @pointerdown.self="startPan"
-    @pointermove="pan"
+    @pointermove="sourceId ? updateConnectionPointer($event) : pan($event)"
+    @click.self="nodeConnections.cancel()"
     @pointerup="stopPan"
     @pointercancel="stopPan"
     @lostpointercapture="stopPan"
@@ -216,13 +259,24 @@ function openNode(node: Node) {
       class="canvas"
       :style="{ transform: `translate(${viewX}px, ${viewY}px) scale(${zoom})` }"
     >
+      <NodeConnectionsLayer
+        :nodes="nodes"
+        :connections="connections"
+        :source-id="sourceId"
+        :pointer="connectionPointer"
+      />
       <BoxNode
         v-for="node in nodes"
         :key="node.id"
         :node="node"
         :zoom="zoom"
         :selected="selectedNodeId === node.id"
+        :connecting="sourceId !== null"
+        :connection-source="sourceId === node.id"
+        :connection-target="nodeConnections.canConnect(node.id)"
         @select="selectedNodeId = node.id"
+        @start-connection="startConnection(node, $event)"
+        @connect="nodeConnections.connect(node.id)"
         @open="openNode(node)"
         @delete="deleteNode(node.id)"
         @update:draft-title="node.draftTitle = $event"
@@ -263,6 +317,10 @@ function openNode(node: Node) {
 
 .workspace--panning {
   cursor: grabbing;
+}
+
+.workspace--connecting {
+  cursor: crosshair;
 }
 
 .canvas {
