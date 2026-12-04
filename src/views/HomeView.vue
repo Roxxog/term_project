@@ -1,11 +1,19 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BoxNode from '../components/BoxNode.vue'
-import { Node } from '../models/Node'
+import { currentUser } from '../auth'
+import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
+import { createNode, loadNodes, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
 
 const nodes = ref<Node[]>([])
-const selectedNodeId = ref<number | null>(null)
+const selectedNodeId = ref<string | null>(null)
+const uid = computed(() => currentUser.value?.uid)
+const loading = ref(false)
+const loadFailed = ref(false)
+const writeError = ref('')
+const deleting = new Set<string>()
+const savedNodeIds = new Set<string>()
 const workspace = ref<HTMLElement | null>(null)
 const canvas = ref<HTMLElement | null>(null)
 const viewX = ref(0)
@@ -16,12 +24,76 @@ const isPanning = ref(false)
 const route = useRoute()
 const router = useRouter()
 const isNodeDetail = computed(() => route.name === 'node-detail')
-const activeNode = computed(() => nodes.value.find((node) => String(node.id) === route.params.nodeId))
-let nextNodeId = 1
+const activeNode = computed(() => nodes.value.find((node) => node.id === route.params.nodeId))
+
+watch(uid, async (owner, _previous, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  nodes.value = []
+  savedNodeIds.clear()
+  selectedNodeId.value = null
+  loadFailed.value = false
+  writeError.value = ''
+  loading.value = !!owner
+  if (!owner) return
+
+  try {
+    const savedNodes = await loadNodes(owner)
+    if (active) {
+      for (const node of savedNodes) savedNodeIds.add(node.id)
+      nodes.value = savedNodes
+    }
+  } catch {
+    if (active) loadFailed.value = true
+  } finally {
+    if (active) loading.value = false
+  }
+}, { immediate: true })
+
+async function persistNode(node: Node, changes: NodeChanges) {
+  const owner = uid.value
+  if (!owner || deleting.has(node.id)) return false
+
+  try {
+    if (savedNodeIds.has(node.id)) await updateNode(owner, node.id, changes)
+    else await saveNode(owner, node, changes)
+
+    if (uid.value === owner && !deleting.has(node.id)) {
+      savedNodeIds.add(node.id)
+    }
+    return true
+  } catch {
+    if (uid.value === owner) writeError.value = '노드를 저장하지 못했습니다. 네트워크와 접근 권한을 확인한 뒤 변경을 다시 시도해 주세요.'
+    return false
+  }
+}
+
+function confirmTitle(node: Node) {
+  if (!node.isEditingTitle) return
+  node.confirmTitle()
+  void persistNode(node, { title: node.title })
+}
+
+function changeColor(node: Node, color: NodeColor) {
+  node.setColor(color)
+  void persistNode(node, { color })
+}
+
+function changeTitleColor(node: Node, color: NodeTitleColor) {
+  node.setTitleColor(color)
+  void persistNode(node, { titleColor: color })
+}
+
+async function saveDescription(node: Node, description: string) {
+  const saved = await persistNode(node, { description })
+  if (saved) node.setDescription(description)
+  return saved
+}
 
 function addNode() {
+  if (!uid.value || loading.value || loadFailed.value) return
   selectedNodeId.value = null
-  const node = new Node(nextNodeId++)
+  const node = createNode(uid.value)
   node.moveTo(-viewX.value / zoom.value, -viewY.value / zoom.value)
   nodes.value.push(node)
 }
@@ -90,14 +162,27 @@ function fitNodes() {
   zoom.value = nextZoom
 }
 
-function deleteNode(id: number) {
-  nodes.value = nodes.value.filter((node) => node.id !== id)
-  if (selectedNodeId.value === id) selectedNodeId.value = null
+async function deleteNode(id: string) {
+  const owner = uid.value
+  if (!owner || deleting.has(id)) return
+
+  deleting.add(id)
+  try {
+    await removeNode(owner, id)
+    if (uid.value !== owner) return
+    savedNodeIds.delete(id)
+    nodes.value = nodes.value.filter((node) => node.id !== id)
+    if (selectedNodeId.value === id) selectedNodeId.value = null
+  } catch {
+    if (uid.value === owner) writeError.value = '노드를 삭제하지 못했습니다. 다시 시도해 주세요.'
+  } finally {
+    deleting.delete(id)
+  }
 }
 
 function finishEditingOnWorkspaceClick() {
   for (const node of nodes.value) {
-    node.confirmTitle()
+    confirmTitle(node)
   }
   selectedNodeId.value = null
 }
@@ -123,7 +208,7 @@ function openNode(node: Node) {
     @wheel.prevent="zoomAtCenter"
   >
     <div class="workspace-tools">
-      <button type="button" @click="addNode">노드 추가</button>
+      <button type="button" :disabled="loading || loadFailed" @click="addNode">노드 추가</button>
       <button type="button" :disabled="!nodes.length" @click="fitNodes">모든 노드 보기</button>
     </div>
     <div
@@ -142,16 +227,28 @@ function openNode(node: Node) {
         @delete="deleteNode(node.id)"
         @update:draft-title="node.draftTitle = $event"
         @edit-title="node.startTitleEditing()"
-        @confirm-title="node.confirmTitle()"
-        @change-color="node.setColor($event)"
-        @change-title-color="node.setTitleColor($event)"
+        @confirm-title="confirmTitle(node)"
+        @change-color="changeColor(node, $event)"
+        @change-title-color="changeTitleColor(node, $event)"
         @move="(x, y) => node.moveTo(x, y)"
+        @move-end="persistNode(node, { x: node.x, y: node.y })"
       />
     </div>
   </main>
   <RouterView v-slot="{ Component }">
-    <component :is="Component" v-if="Component" :node="activeNode" />
+    <component
+      :is="Component"
+      v-if="Component && !loading && !loadFailed"
+      :key="String(route.params.nodeId)"
+      :node="activeNode"
+      :owner-id="uid"
+      :save-description="saveDescription"
+    />
   </RouterView>
+  <p v-if="loadFailed" class="storage-status" role="alert">노드를 불러오지 못했습니다. 설정을 확인하고 새로고침해 주세요.</p>
+  <div v-else-if="writeError" class="storage-status" role="alert">
+    {{ writeError }} <button type="button" @click="writeError = ''">닫기</button>
+  </div>
 </template>
 
 <style scoped>
@@ -187,5 +284,15 @@ function openNode(node: Node) {
 
 .workspace-tools button {
   padding: 0.5rem 0.75rem;
+}
+
+.storage-status {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 2;
+  max-width: calc(100vw - 4rem);
+  padding: 0.75rem;
+  background: white;
 }
 </style>
