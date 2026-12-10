@@ -1,6 +1,7 @@
-import { collection, deleteDoc, doc, getDocs, setDoc, updateDoc } from 'firebase/firestore'
+import { collection, doc, getDocs, setDoc, updateDoc, writeBatch } from 'firebase/firestore'
 import { db } from '../firebase'
 import { Node, nodeColors, nodeTitleColors } from './Node'
+import { findNodeConnectionDocuments } from './nodeConnectionRepository'
 
 export type NodeChanges = Partial<Pick<Node, 'title' | 'description' | 'x' | 'y' | 'color' | 'titleColor'>>
 
@@ -41,8 +42,12 @@ export function saveNode(uid: string, node: Node, changes: NodeChanges) {
   })
 }
 
-export function removeNode(uid: string, id: string) {
-  return deleteDoc(doc(nodeCollection(uid), id))
+export async function removeNode(uid: string, id: string) {
+  const connections = await findNodeConnectionDocuments(uid, id)
+  const batch = writeBatch(db)
+  for (const connection of connections) batch.delete(connection.ref)
+  batch.delete(doc(nodeCollection(uid), id))
+  await batch.commit()
 }
 
 export function updateNode(uid: string, id: string, changes: NodeChanges) {

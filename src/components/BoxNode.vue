@@ -2,7 +2,14 @@
 import { computed, ref, watch } from 'vue'
 import { nodeColors, nodeTitleColors, type Node, type NodeColor, type NodeTitleColor } from '../models/Node'
 
-const props = defineProps<{ node: Node; selected: boolean; zoom: number }>()
+const props = defineProps<{
+  node: Node
+  selected: boolean
+  zoom: number
+  connecting: boolean
+  connectionSource: boolean
+  connectionTarget: boolean
+}>()
 const emit = defineEmits<{
   'update:draftTitle': [title: string]
   editTitle: []
@@ -12,6 +19,8 @@ const emit = defineEmits<{
   move: [x: number, y: number]
   moveEnd: []
   select: []
+  startConnection: [event: MouseEvent]
+  connect: []
   open: []
   delete: []
 }>()
@@ -27,7 +36,7 @@ const isDragging = ref(false)
 watch(titleInput, (input) => input?.focus(), { flush: 'post' })
 
 function startDrag(event: PointerEvent) {
-  if (event.button !== 0 || dragStart.value) return
+  if (props.connecting || event.button !== 0 || dragStart.value) return
   if (!(event.currentTarget instanceof HTMLElement)) return
 
   event.preventDefault()
@@ -38,6 +47,11 @@ function startDrag(event: PointerEvent) {
     offsetX: event.clientX - props.node.x * props.zoom,
     offsetY: event.clientY - props.node.y * props.zoom,
   }
+}
+
+function activate() {
+  if (props.connecting) emit('connect')
+  else emit('select')
 }
 
 function drag(event: PointerEvent) {
@@ -65,7 +79,12 @@ function stopDrag(event: PointerEvent) {
 <template>
   <div
     class="box-node"
-    :class="{ 'box-node--dragging': isDragging, 'box-node--selected': selected }"
+    :class="{
+      'box-node--dragging': isDragging,
+      'box-node--selected': selected,
+      'box-node--connection-source': connectionSource,
+      'box-node--connection-target': connectionTarget,
+    }"
     :style="{
       left: `${node.x}px`,
       top: `${node.y}px`,
@@ -73,8 +92,9 @@ function stopDrag(event: PointerEvent) {
     }"
     tabindex="0"
     :aria-label="node.title || '제목 없는 노드'"
-    @keydown.enter.self.prevent="emit('select')"
-    @dblclick="emit('open')"
+    @keydown.enter.self.prevent="activate"
+    @click="connecting && emit('connect')"
+    @dblclick="!connecting && emit('open')"
     @pointerdown="startDrag"
     @pointermove="drag"
     @pointerup="stopDrag"
@@ -89,13 +109,13 @@ function stopDrag(event: PointerEvent) {
         aria-label="노드 제목"
         placeholder="제목 입력"
         @pointerdown.stop
-        @click="emit('select')"
+        @click="!connecting && emit('select')"
       />
     </form>
     <span v-else :style="{ color: node.titleColor }">{{ node.title }}</span>
     <div v-if="selected" class="node-actions" @pointerdown.stop @dblclick.stop>
       <details class="color-picker">
-        <summary>
+        <summary class="workspace-action">
           <span class="current-color" :style="{ backgroundColor: node.color }" aria-hidden="true"></span>
           색상
         </summary>
@@ -141,13 +161,16 @@ function stopDrag(event: PointerEvent) {
           </div>
         </div>
       </details>
-      <button type="button" :disabled="node.isEditingTitle" @click="emit('editTitle')">
+      <button class="workspace-action" type="button" :disabled="node.isEditingTitle" @click="emit('editTitle')">
         제목 변경
       </button>
-      <button type="button" aria-label="노드 삭제" @click="emit('delete')">삭제</button>
+      <button class="workspace-action" type="button" @click="emit('startConnection', $event)">연결</button>
+      <button class="workspace-action" type="button" aria-label="노드 삭제" @click="emit('delete')">삭제</button>
     </div>
   </div>
 </template>
+
+<style scoped src="./workspace-action.css"></style>
 
 <style scoped>
 .box-node {
@@ -179,6 +202,15 @@ function stopDrag(event: PointerEvent) {
   outline: 2px solid #555;
 }
 
+.box-node--connection-source,
+.box-node--connection-target:is(:hover, :focus-visible) {
+  outline: 2px solid #245fbb;
+}
+
+.box-node--connection-target {
+  cursor: crosshair;
+}
+
 .node-actions {
   position: absolute;
   top: calc(100% + 0.375rem);
@@ -186,19 +218,6 @@ function stopDrag(event: PointerEvent) {
   display: flex;
   align-items: flex-start;
   gap: 0.375rem;
-}
-
-.node-actions > button,
-.color-picker summary {
-  box-sizing: border-box;
-  padding: 0.35rem 0.5rem;
-  border: 1px solid #aaa;
-  border-radius: 0.25rem;
-  background: #fff;
-  color: #171717;
-  font: inherit;
-  white-space: nowrap;
-  cursor: pointer;
 }
 
 .color-picker summary {

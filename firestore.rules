@@ -6,6 +6,29 @@ service cloud.firestore {
       allow read, write: if request.auth != null && request.auth.uid == uid;
     }
 
+    match /users/{uid}/connections/{connectionId} {
+      function isOwner() {
+        return request.auth != null && request.auth.uid == uid;
+      }
+
+      function validDescription() {
+        return request.resource.data.description is string
+          && request.resource.data.description.size() <= 60;
+      }
+
+      allow read, delete: if isOwner();
+      allow create: if isOwner()
+        && request.resource.data.keys().hasOnly(['from', 'to', 'description'])
+        && request.resource.data.from is string
+        && request.resource.data.to is string
+        && request.resource.data.from != request.resource.data.to
+        && validDescription()
+        && exists(/databases/$(database)/documents/users/$(uid)/nodes/$(request.resource.data.from))
+        && exists(/databases/$(database)/documents/users/$(uid)/nodes/$(request.resource.data.to));
+      allow update: if isOwner() && validDescription()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['description']);
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }
