@@ -1,0 +1,11 @@
+.workspace-action {
+  box-sizing: border-box;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid #aaa;
+  border-radius: 0.25rem;
+  background: #fff;
+  color: #171717;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}

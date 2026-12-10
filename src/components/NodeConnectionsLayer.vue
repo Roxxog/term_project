@@ -10,7 +10,7 @@ const props = defineProps<{
   sourceId: string | null
   pointer: Point | null
 }>()
-const emit = defineEmits<{ select: [connection: NodeConnection] }>()
+const emit = defineEmits<{ select: [connection: NodeConnection]; remove: [] }>()
 
 const nodesById = computed(() => new Map(props.nodes.map((node) => [node.id, node])))
 const lines = computed(() => props.connections.flatMap((connection) => {
@@ -19,6 +19,7 @@ const lines = computed(() => props.connections.flatMap((connection) => {
   return start && end ? [{ key: start.id + ':' + end.id, connection, start, end }] : []
 }))
 const source = computed(() => props.sourceId ? nodesById.value.get(props.sourceId) : undefined)
+const selectedLine = computed(() => lines.value.find(({ connection }) => connection === props.selected))
 </script>
 
 <template>
@@ -55,9 +56,31 @@ const source = computed(() => props.sourceId ? nodesById.value.get(props.sourceI
       :y2="pointer.y"
     />
   </svg>
+  <button
+    v-if="selectedLine"
+    type="button"
+    class="workspace-action connection-action"
+    :style="{
+      left: `${(selectedLine.start.x + selectedLine.end.x) / 2}px`,
+      top: `${(selectedLine.start.y + selectedLine.end.y) / 2}px`,
+    }"
+    @pointerdown.stop
+    @click.stop="emit('remove')"
+  >
+    연결 삭제
+  </button>
 </template>
 
+<style scoped src="./workspace-action.css"></style>
+
 <style scoped>
+.connection-action {
+  position: absolute;
+  z-index: 2;
+  transform: translate(-50%, 0.375rem);
+  pointer-events: auto;
+}
+
 .node-connections {
   position: absolute;
   inset: 0;

@@ -115,7 +115,7 @@ function stopDrag(event: PointerEvent) {
     <span v-else :style="{ color: node.titleColor }">{{ node.title }}</span>
     <div v-if="selected" class="node-actions" @pointerdown.stop @dblclick.stop>
       <details class="color-picker">
-        <summary>
+        <summary class="workspace-action">
           <span class="current-color" :style="{ backgroundColor: node.color }" aria-hidden="true"></span>
           색상
         </summary>
@@ -161,14 +161,16 @@ function stopDrag(event: PointerEvent) {
           </div>
         </div>
       </details>
-      <button type="button" :disabled="node.isEditingTitle" @click="emit('editTitle')">
+      <button class="workspace-action" type="button" :disabled="node.isEditingTitle" @click="emit('editTitle')">
         제목 변경
       </button>
-      <button type="button" @click="emit('startConnection', $event)">연결</button>
-      <button type="button" aria-label="노드 삭제" @click="emit('delete')">삭제</button>
+      <button class="workspace-action" type="button" @click="emit('startConnection', $event)">연결</button>
+      <button class="workspace-action" type="button" aria-label="노드 삭제" @click="emit('delete')">삭제</button>
     </div>
   </div>
 </template>
+
+<style scoped src="./workspace-action.css"></style>
 
 <style scoped>
 .box-node {
@@ -216,19 +218,6 @@ function stopDrag(event: PointerEvent) {
   display: flex;
   align-items: flex-start;
   gap: 0.375rem;
-}
-
-.node-actions > button,
-.color-picker summary {
-  box-sizing: border-box;
-  padding: 0.35rem 0.5rem;
-  border: 1px solid #aaa;
-  border-radius: 0.25rem;
-  background: #fff;
-  color: #171717;
-  font: inherit;
-  white-space: nowrap;
-  cursor: pointer;
 }
 
 .color-picker summary {

@@ -263,9 +263,6 @@ function openNode(node: Node) {
     <div class="workspace-tools">
       <button type="button" :disabled="loading || loadFailed" @click="addNode">노드 추가</button>
       <button type="button" :disabled="!nodes.length" @click="fitNodes">모든 노드 보기</button>
-      <button v-if="selectedConnection" type="button" @click="nodeConnections.removeSelected()">
-        연결 삭제
-      </button>
     </div>
     <div
       ref="canvas"
@@ -279,6 +276,7 @@ function openNode(node: Node) {
         :source-id="sourceId"
         :pointer="connectionPointer"
         @select="selectConnection"
+        @remove="nodeConnections.removeSelected()"
       />
       <BoxNode
         v-for="node in nodes"
