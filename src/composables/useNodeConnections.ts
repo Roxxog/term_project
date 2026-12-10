@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 
-export type NodeConnection = { from: string; to: string; description?: string }
+import type { NodeConnection } from '../models/nodeConnectionRepository'
 
 export function useNodeConnections() {
   const connections = ref<NodeConnection[]>([])
@@ -18,11 +18,10 @@ export function useNodeConnections() {
     sourceId.value = null
   }
 
-  function connect(targetId: string) {
+  function prepareConnection(targetId: string) {
     const source = sourceId.value
     if (source === null || !canConnect(targetId)) return
-    connections.value.push({ from: source, to: targetId })
-    cancel()
+    return { from: source, to: targetId }
   }
 
   function removeNode(nodeId: string) {
@@ -33,13 +32,9 @@ export function useNodeConnections() {
     }
   }
 
-  function removeSelected() {
-    connections.value = connections.value.filter((connection) => connection !== selectedConnection.value)
-    selectedConnection.value = null
-  }
-
-  function describeSelected(description: string) {
-    if (selectedConnection.value) selectedConnection.value.description = description.trim()
+  function remove(connection: NodeConnection) {
+    connections.value = connections.value.filter((item) => item !== connection)
+    if (selectedConnection.value === connection) selectedConnection.value = null
   }
 
   function reset() {
@@ -51,12 +46,11 @@ export function useNodeConnections() {
   return {
     connections,
     selectedConnection,
-    removeSelected,
-    describeSelected,
+    remove,
     sourceId: computed(() => sourceId.value),
     start: (nodeId: string) => { sourceId.value = nodeId },
     canConnect,
-    connect,
+    prepareConnection,
     cancel,
     removeNode,
     reset,

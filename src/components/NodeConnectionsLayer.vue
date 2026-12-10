@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { NodeConnection } from '../composables/useNodeConnections'
+import type { NodeConnection } from '../models/nodeConnectionRepository'
 
 type Point = { x: number; y: number }
 const props = defineProps<{
@@ -9,11 +9,12 @@ const props = defineProps<{
   selected: NodeConnection | null
   sourceId: string | null
   pointer: Point | null
+  busy: boolean
+  saveDescription: (description: string) => Promise<boolean>
 }>()
 const emit = defineEmits<{
   select: [connection: NodeConnection]
   remove: []
-  describe: [description: string]
 }>()
 
 const nodesById = computed(() => new Map(props.nodes.map((node) => [node.id, node])))
@@ -36,9 +37,9 @@ function startEditing() {
   editing.value = true
 }
 
-function saveDescription() {
-  emit('describe', draft.value)
-  editing.value = false
+async function saveDescription() {
+  const selected = props.selected
+  if (await props.saveDescription(draft.value) && props.selected === selected) editing.value = false
 }
 </script>
 
@@ -96,14 +97,14 @@ function saveDescription() {
   >
     <form v-if="editing" class="connection-description-form" @submit.prevent="saveDescription"
       @keydown.esc.stop.prevent="editing = false">
-      <input ref="descriptionInput" v-model="draft" type="text" maxlength="60"
+      <input ref="descriptionInput" v-model="draft" type="text" maxlength="60" :disabled="busy"
         aria-label="연결 설명" placeholder="연결 설명" />
-      <button class="workspace-action" type="submit">저장</button>
+      <button class="workspace-action" type="submit" :disabled="busy">저장</button>
       <button class="workspace-action" type="button" @click="editing = false">취소</button>
     </form>
     <template v-else>
-      <button class="workspace-action" type="button" @click="startEditing">설명</button>
-      <button class="workspace-action connection-action" type="button" @click="emit('remove')">
+      <button class="workspace-action" type="button" :disabled="busy" @click="startEditing">설명</button>
+      <button class="workspace-action connection-action" type="button" :disabled="busy" @click="emit('remove')">
         연결 삭제
       </button>
     </template>

@@ -2,6 +2,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import { Node } from '../models/Node'
 import HomeView from '../views/HomeView.vue'
+import { currentUser } from '../auth'
+import { loadConnections, saveConnection, updateConnectionDescription, removeConnection } from '../models/nodeConnectionRepository'
 
 vi.mock('../auth', async () => {
   const { ref } = await import('vue')
@@ -23,6 +25,12 @@ vi.mock('../models/nodeRepository', () => ({
   removeNode: vi.fn(),
   saveNode: vi.fn(),
   updateNode: vi.fn(),
+}))
+vi.mock('../models/nodeConnectionRepository', () => ({
+  loadConnections: vi.fn(async () => []),
+  saveConnection: vi.fn(async (_uid, connection) => connection),
+  updateConnectionDescription: vi.fn(async () => {}),
+  removeConnection: vi.fn(async () => {}),
 }))
 
 it('creates and removes individual connections while preserving their nodes', async () => {
@@ -55,6 +63,8 @@ it('creates and removes individual connections while preserving their nodes', as
 
     await startConnection()
     await target.trigger('click')
+    await flushPromises()
+    expect(saveConnection).toHaveBeenCalledWith('owner', { from: 'a', to: 'b' })
     expect(wrapper.find(preview).exists()).toBe(false)
     expect(wrapper.get('svg line').attributes('x2')).toBe('100')
     expect(wrapper.find('.node-actions').exists()).toBe(false)
@@ -68,6 +78,7 @@ it('creates and removes individual connections while preserving their nodes', as
 
     await startConnection()
     await wrapper.get('[aria-label="c"]').trigger('click')
+    await flushPromises()
     expect(wrapper.findAll('svg line')).toHaveLength(2)
 
     const line = wrapper.get('[aria-label="a ↔ b 연결선"]')
@@ -79,11 +90,21 @@ it('creates and removes individual connections while preserving their nodes', as
     expect(actions.element.style.top).toBe('0px')
     await actions.get('button').trigger('click')
     await actions.get('input').setValue('  관련 개념  ')
+    vi.mocked(updateConnectionDescription).mockRejectedValueOnce(new Error('permission denied'))
     await actions.get('form').trigger('submit')
+    await flushPromises()
+    expect(wrapper.find('.connection-description').exists()).toBe(false)
+    expect(actions.get<HTMLInputElement>('input').element.value).toBe('  관련 개념  ')
+    expect(wrapper.get('[role="alert"]').text()).toContain('연결선 변경을 저장하지 못했습니다')
+    await actions.get('form').trigger('submit')
+    await flushPromises()
     expect(wrapper.get('.connection-description').text()).toBe('관련 개념')
     expect(line.attributes('aria-description')).toBe('관련 개념')
+    expect(updateConnectionDescription).toHaveBeenCalledWith('owner', expect.objectContaining({ from: 'a', to: 'b' }), '관련 개념')
     const deleteConnection = actions.get('.connection-action')
     await deleteConnection.trigger('click')
+    await flushPromises()
+    expect(removeConnection).toHaveBeenCalledWith('owner', expect.objectContaining({ from: 'a', to: 'b' }))
     expect(wrapper.find('.connection-action').exists()).toBe(false)
     expect(wrapper.find('.connection-description').exists()).toBe(false)
     expect(wrapper.find('[aria-label="a ↔ b 연결선"]').exists()).toBe(false)
@@ -92,6 +113,7 @@ it('creates and removes individual connections while preserving their nodes', as
 
     await startConnection()
     await target.trigger('click')
+    await flushPromises()
     expect(wrapper.find('[aria-label="a ↔ b 연결선"]').exists()).toBe(true)
 
     await target.trigger('keydown', { key: 'Enter' })
@@ -101,5 +123,31 @@ it('creates and removes individual connections while preserving their nodes', as
     expect(wrapper.find('[aria-label="a ↔ c 연결선"]').exists()).toBe(true)
   } finally {
     wrapper.unmount()
+  }
+})
+
+it('restores only the signed-in account connections when the workspace is opened again', async () => {
+  const user = currentUser.value
+  vi.mocked(loadConnections).mockImplementation(async (uid) =>
+    uid === 'owner' ? [{ from: 'a', to: 'b', description: '저장된 설명' }] : [],
+  )
+  const wrapper = mount(HomeView, { global: { stubs: { RouterView: true } } })
+  try {
+    await flushPromises()
+    expect(wrapper.get('.connection-description').text()).toBe('저장된 설명')
+    currentUser.value = null
+    await flushPromises()
+    expect(wrapper.find('svg line').exists()).toBe(false)
+    currentUser.value = { ...user!, uid: 'another-owner' }
+    await flushPromises()
+    expect(loadConnections).toHaveBeenCalledWith('another-owner')
+    expect(wrapper.find('svg line').exists()).toBe(false)
+    currentUser.value = user
+    await flushPromises()
+    expect(wrapper.get('.connection-description').text()).toBe('저장된 설명')
+  } finally {
+    wrapper.unmount()
+    currentUser.value = user
+    vi.mocked(loadConnections).mockResolvedValue([])
   }
 })

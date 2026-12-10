@@ -3,7 +3,8 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BoxNode from '../components/BoxNode.vue'
 import NodeConnectionsLayer from '../components/NodeConnectionsLayer.vue'
-import { useNodeConnections, type NodeConnection } from '../composables/useNodeConnections'
+import { useNodeConnections } from '../composables/useNodeConnections'
+import { loadConnections, removeConnection, saveConnection, updateConnectionDescription, type NodeConnection } from '../models/nodeConnectionRepository'
 import { currentUser } from '../auth'
 import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
 import { createNode, loadNodes, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
@@ -20,6 +21,7 @@ const workspace = ref<HTMLElement | null>(null)
 const canvas = ref<HTMLElement | null>(null)
 const nodeConnections = useNodeConnections()
 const { connections, sourceId, selectedConnection } = nodeConnections
+const connectionWrite = ref<symbol | null>(null)
 const pointerOffset = ref<{ x: number; y: number } | null>(null)
 const viewX = ref(0)
 const viewY = ref(0)
@@ -48,6 +50,7 @@ function updateConnectionPointer(event: MouseEvent) {
 }
 
 function startConnection(node: Node, event: MouseEvent) {
+  if (connectionWrite.value || deleting.size) return
   finishEditingOnWorkspaceClick()
   pointerOffset.value = null
   nodeConnections.start(node.id)
@@ -55,7 +58,7 @@ function startConnection(node: Node, event: MouseEvent) {
 }
 
 function handleEscape(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || (!sourceId.value && !selectedConnection.value)) return
+  if (connectionWrite.value || event.key !== 'Escape' || (!sourceId.value && !selectedConnection.value)) return
   event.preventDefault()
   nodeConnections.cancel()
   selectedConnection.value = null
@@ -79,6 +82,7 @@ watch(uid, async (owner, _previous, onCleanup) => {
   onCleanup(() => { active = false })
   nodes.value = []
   nodeConnections.reset()
+  connectionWrite.value = null
   savedNodeIds.clear()
   selectedNodeId.value = null
   loadFailed.value = false
@@ -87,10 +91,11 @@ watch(uid, async (owner, _previous, onCleanup) => {
   if (!owner) return
 
   try {
-    const savedNodes = await loadNodes(owner)
+    const [savedNodes, savedConnections] = await Promise.all([loadNodes(owner), loadConnections(owner)])
     if (active) {
       for (const node of savedNodes) savedNodeIds.add(node.id)
       nodes.value = savedNodes
+      connections.value = savedConnections.filter(({ from, to }) => savedNodeIds.has(from) && savedNodeIds.has(to))
     }
   } catch {
     if (active) loadFailed.value = true
@@ -137,6 +142,70 @@ async function saveDescription(node: Node, description: string) {
   const saved = await persistNode(node, { description })
   if (saved) node.setDescription(description)
   return saved
+}
+
+async function writeConnection<T>(
+  write: (owner: string) => Promise<T>,
+  apply: (result: T) => void,
+) {
+  const owner = uid.value
+  if (!owner || connectionWrite.value || deleting.size) return false
+
+  const operation = Symbol()
+  connectionWrite.value = operation
+  try {
+    const result = await write(owner)
+    if (uid.value !== owner || connectionWrite.value !== operation) return false
+    apply(result)
+    return true
+  } catch {
+    if (uid.value === owner && connectionWrite.value === operation) {
+      writeError.value = '연결선 변경을 저장하지 못했습니다. 다시 시도해 주세요.'
+    }
+    return false
+  } finally {
+    if (connectionWrite.value === operation) connectionWrite.value = null
+  }
+}
+
+function connectNode(target: Node) {
+  const connection = nodeConnections.prepareConnection(target.id)
+  const source = nodes.value.find((node) => node.id === connection?.from)
+  if (!connection || !source) return
+
+  finishEditingOnWorkspaceClick()
+  void writeConnection(async (owner) => {
+    for (const node of [source, target]) {
+      if (uid.value !== owner) throw new Error('Connection owner changed')
+      if (!savedNodeIds.has(node.id) && !await persistNode(node, {})) {
+        throw new Error('Connection endpoint could not be saved')
+      }
+    }
+    if (uid.value !== owner) throw new Error('Connection owner changed')
+    return saveConnection(owner, connection)
+  }, (saved) => {
+    connections.value.push(saved)
+    nodeConnections.cancel()
+  })
+}
+
+function saveConnectionDescription(description: string) {
+  const connection = selectedConnection.value
+  if (!connection) return Promise.resolve(false)
+  const value = description.trim()
+  return writeConnection(
+    (owner) => updateConnectionDescription(owner, connection, value),
+    () => { connection.description = value },
+  )
+}
+
+function deleteConnection() {
+  const connection = selectedConnection.value
+  if (!connection) return
+  void writeConnection(
+    (owner) => removeConnection(owner, connection),
+    () => nodeConnections.remove(connection),
+  )
 }
 
 function addNode() {
@@ -214,7 +283,7 @@ function fitNodes() {
 
 async function deleteNode(id: string) {
   const owner = uid.value
-  if (!owner || deleting.has(id)) return
+  if (!owner || connectionWrite.value || deleting.has(id)) return
 
   deleting.add(id)
   try {
@@ -254,7 +323,7 @@ function openNode(node: Node) {
     aria-label="학습 작업 공간"
     @pointerdown.self="startPan"
     @pointermove="sourceId ? updateConnectionPointer($event) : pan($event)"
-    @click.self="nodeConnections.cancel()"
+    @click.self="!connectionWrite && nodeConnections.cancel()"
     @pointerup="stopPan"
     @pointercancel="stopPan"
     @lostpointercapture="stopPan"
@@ -275,9 +344,10 @@ function openNode(node: Node) {
         :selected="selectedConnection"
         :source-id="sourceId"
         :pointer="connectionPointer"
+        :busy="connectionWrite !== null"
+        :save-description="saveConnectionDescription"
         @select="selectConnection"
-        @remove="nodeConnections.removeSelected()"
-        @describe="nodeConnections.describeSelected($event)"
+        @remove="deleteConnection"
       />
       <BoxNode
         v-for="node in nodes"
@@ -290,7 +360,7 @@ function openNode(node: Node) {
         :connection-target="nodeConnections.canConnect(node.id)"
         @select="selectedConnection = null; selectedNodeId = node.id"
         @start-connection="startConnection(node, $event)"
-        @connect="nodeConnections.connect(node.id)"
+        @connect="connectNode(node)"
         @open="openNode(node)"
         @delete="deleteNode(node.id)"
         @update:draft-title="node.draftTitle = $event"
@@ -313,7 +383,7 @@ function openNode(node: Node) {
       :save-description="saveDescription"
     />
   </RouterView>
-  <p v-if="loadFailed" class="storage-status" role="alert">노드를 불러오지 못했습니다. 설정을 확인하고 새로고침해 주세요.</p>
+  <p v-if="loadFailed" class="storage-status" role="alert">노드와 연결선을 불러오지 못했습니다. 설정을 확인하고 새로고침해 주세요.</p>
   <div v-else-if="writeError" class="storage-status" role="alert">
     {{ writeError }} <button type="button" @click="writeError = ''">닫기</button>
   </div>
