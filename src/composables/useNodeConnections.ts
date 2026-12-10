@@ -1,8 +1,11 @@
 import { computed, ref } from 'vue'
 
+export type NodeConnection = { from: string; to: string }
+
 export function useNodeConnections() {
-  const connections = ref<{ from: string; to: string }[]>([])
+  const connections = ref<NodeConnection[]>([])
   const sourceId = ref<string | null>(null)
+  const selectedConnection = ref<NodeConnection | null>(null)
 
   function canConnect(targetId: string) {
     const source = sourceId.value
@@ -25,15 +28,26 @@ export function useNodeConnections() {
   function removeNode(nodeId: string) {
     connections.value = connections.value.filter(({ from, to }) => from !== nodeId && to !== nodeId)
     if (sourceId.value === nodeId) cancel()
+    if (selectedConnection.value?.from === nodeId || selectedConnection.value?.to === nodeId) {
+      selectedConnection.value = null
+    }
+  }
+
+  function removeSelected() {
+    connections.value = connections.value.filter((connection) => connection !== selectedConnection.value)
+    selectedConnection.value = null
   }
 
   function reset() {
     connections.value = []
+    selectedConnection.value = null
     cancel()
   }
 
   return {
     connections,
+    selectedConnection,
+    removeSelected,
     sourceId: computed(() => sourceId.value),
     start: (nodeId: string) => { sourceId.value = nodeId },
     canConnect,

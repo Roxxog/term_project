@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BoxNode from '../components/BoxNode.vue'
 import NodeConnectionsLayer from '../components/NodeConnectionsLayer.vue'
-import { useNodeConnections } from '../composables/useNodeConnections'
+import { useNodeConnections, type NodeConnection } from '../composables/useNodeConnections'
 import { currentUser } from '../auth'
 import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
 import { createNode, loadNodes, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
@@ -19,7 +19,7 @@ const savedNodeIds = new Set<string>()
 const workspace = ref<HTMLElement | null>(null)
 const canvas = ref<HTMLElement | null>(null)
 const nodeConnections = useNodeConnections()
-const { connections, sourceId } = nodeConnections
+const { connections, sourceId, selectedConnection } = nodeConnections
 const pointerOffset = ref<{ x: number; y: number } | null>(null)
 const viewX = ref(0)
 const viewY = ref(0)
@@ -55,15 +55,23 @@ function startConnection(node: Node, event: MouseEvent) {
 }
 
 function handleEscape(event: KeyboardEvent) {
-  if (event.key !== 'Escape' || !sourceId.value) return
+  if (event.key !== 'Escape' || (!sourceId.value && !selectedConnection.value)) return
   event.preventDefault()
   nodeConnections.cancel()
+  selectedConnection.value = null
+}
+
+function selectConnection(connection: NodeConnection) {
+  finishEditingOnWorkspaceClick()
+  selectedConnection.value = connection
 }
 
 onMounted(() => window.addEventListener('keydown', handleEscape))
 onUnmounted(() => window.removeEventListener('keydown', handleEscape))
 watch(isNodeDetail, (detail) => {
-  if (detail) nodeConnections.cancel()
+  if (!detail) return
+  nodeConnections.cancel()
+  selectedConnection.value = null
 })
 
 watch(uid, async (owner, _previous, onCleanup) => {
@@ -134,6 +142,7 @@ async function saveDescription(node: Node, description: string) {
 function addNode() {
   if (!uid.value || loading.value || loadFailed.value) return
   selectedNodeId.value = null
+  selectedConnection.value = null
   const node = createNode(uid.value)
   node.moveTo(-viewX.value / zoom.value, -viewY.value / zoom.value)
   nodes.value.push(node)
@@ -227,6 +236,7 @@ function finishEditingOnWorkspaceClick() {
     confirmTitle(node)
   }
   selectedNodeId.value = null
+  selectedConnection.value = null
 }
 
 function openNode(node: Node) {
@@ -253,6 +263,9 @@ function openNode(node: Node) {
     <div class="workspace-tools">
       <button type="button" :disabled="loading || loadFailed" @click="addNode">노드 추가</button>
       <button type="button" :disabled="!nodes.length" @click="fitNodes">모든 노드 보기</button>
+      <button v-if="selectedConnection" type="button" @click="nodeConnections.removeSelected()">
+        연결 삭제
+      </button>
     </div>
     <div
       ref="canvas"
@@ -262,8 +275,10 @@ function openNode(node: Node) {
       <NodeConnectionsLayer
         :nodes="nodes"
         :connections="connections"
+        :selected="selectedConnection"
         :source-id="sourceId"
         :pointer="connectionPointer"
+        @select="selectConnection"
       />
       <BoxNode
         v-for="node in nodes"
@@ -274,7 +289,7 @@ function openNode(node: Node) {
         :connecting="sourceId !== null"
         :connection-source="sourceId === node.id"
         :connection-target="nodeConnections.canConnect(node.id)"
-        @select="selectedNodeId = node.id"
+        @select="selectedConnection = null; selectedNodeId = node.id"
         @start-connection="startConnection(node, $event)"
         @connect="nodeConnections.connect(node.id)"
         @open="openNode(node)"

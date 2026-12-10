@@ -12,11 +12,11 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
 vi.mock('../models/nodeRepository', () => ({
-  loadNodes: async () => ['a', 'b'].map((id, index) => {
+  loadNodes: async () => ['a', 'b', 'c'].map((id, index) => {
     const node = new Node(id)
     node.draftTitle = id
     node.confirmTitle()
-    node.moveTo(index * 100, 0)
+    node.moveTo(index * 100, index === 2 ? 100 : 0)
     return node
   }),
   createNode: vi.fn(),
@@ -25,7 +25,7 @@ vi.mock('../models/nodeRepository', () => ({
   updateNode: vi.fn(),
 }))
 
-it('previews a connection, cancels with Escape or a blank click, and confirms a target click', async () => {
+it('creates and removes individual connections while preserving their nodes', async () => {
   const wrapper = mount(HomeView, { global: { stubs: { RouterView: true } } })
   try {
     await flushPromises()
@@ -65,10 +65,28 @@ it('previews a connection, cancels with Escape or a blank click, and confirms a 
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     await flushPromises()
+
+    await startConnection()
+    await wrapper.get('[aria-label="c"]').trigger('click')
+    expect(wrapper.findAll('svg line')).toHaveLength(2)
+
+    const line = wrapper.get('[aria-label="a ↔ b 연결선"]')
+    await line.trigger('click')
+    expect(line.attributes('aria-pressed')).toBe('true')
+    await wrapper.get('.workspace-tools button:last-child').trigger('click')
+    expect(wrapper.find('[aria-label="a ↔ b 연결선"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="a ↔ c 연결선"]').exists()).toBe(true)
+    expect(wrapper.findAll('.box-node')).toHaveLength(3)
+
+    await startConnection()
+    await target.trigger('click')
+    expect(wrapper.find('[aria-label="a ↔ b 연결선"]').exists()).toBe(true)
+
     await target.trigger('keydown', { key: 'Enter' })
     await wrapper.get('[aria-label="노드 삭제"]').trigger('click')
     await flushPromises()
-    expect(wrapper.find('svg line').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="a ↔ b 연결선"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="a ↔ c 연결선"]').exists()).toBe(true)
   } finally {
     wrapper.unmount()
   }
