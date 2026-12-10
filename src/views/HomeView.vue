@@ -277,6 +277,7 @@ function openNode(node: Node) {
         :pointer="connectionPointer"
         @select="selectConnection"
         @remove="nodeConnections.removeSelected()"
+        @describe="nodeConnections.describeSelected($event)"
       />
       <BoxNode
         v-for="node in nodes"

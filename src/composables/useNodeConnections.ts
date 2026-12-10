@@ -1,6 +1,6 @@
 import { computed, ref } from 'vue'
 
-export type NodeConnection = { from: string; to: string }
+export type NodeConnection = { from: string; to: string; description?: string }
 
 export function useNodeConnections() {
   const connections = ref<NodeConnection[]>([])
@@ -38,6 +38,10 @@ export function useNodeConnections() {
     selectedConnection.value = null
   }
 
+  function describeSelected(description: string) {
+    if (selectedConnection.value) selectedConnection.value.description = description.trim()
+  }
+
   function reset() {
     connections.value = []
     selectedConnection.value = null
@@ -48,6 +52,7 @@ export function useNodeConnections() {
     connections,
     selectedConnection,
     removeSelected,
+    describeSelected,
     sourceId: computed(() => sourceId.value),
     start: (nodeId: string) => { sourceId.value = nodeId },
     canConnect,
