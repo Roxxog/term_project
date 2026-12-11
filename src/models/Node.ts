@@ -20,6 +20,7 @@ export type NodeTitleColor = (typeof nodeTitleColors)[number]['value']
 
 export class Node {
   readonly id: string
+  parentId: string | null
   title = ''
   description = ''
   draftTitle = ''
@@ -29,8 +30,9 @@ export class Node {
   color: NodeColor = nodeColors[0].value
   titleColor: NodeTitleColor = nodeTitleColors[0].value
 
-  constructor(id: string) {
+  constructor(id: string, parentId: string | null = null) {
     this.id = id
+    this.parentId = parentId
   }
 
   moveTo(x: number, y: number) {
