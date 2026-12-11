@@ -33,6 +33,7 @@ export async function loadNodes(uid: string) {
 
 export function saveNode(uid: string, node: Node, changes: NodeChanges) {
   return setDoc(doc(nodeCollection(uid), node.id), {
+    parentId: node.parentId,
     title: node.title,
     description: node.description,
     x: node.x,
