@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BoxNode from '../components/BoxNode.vue'
+import Canvas from '../components/Canvas.vue'
 import NodeConnectionsLayer from '../components/NodeConnectionsLayer.vue'
 import { useNodeConnections } from '../composables/useNodeConnections'
 import { loadConnections, removeConnection, saveConnection, updateConnectionDescription, type NodeConnection } from '../models/nodeConnectionRepository'
@@ -333,6 +334,7 @@ function openNode(node: Node) {
       <button type="button" :disabled="loading || loadFailed" @click="addNode">노드 추가</button>
       <button type="button" :disabled="!nodes.length" @click="fitNodes">모든 노드 보기</button>
     </div>
+    <Canvas />
     <div
       ref="canvas"
       class="canvas"
