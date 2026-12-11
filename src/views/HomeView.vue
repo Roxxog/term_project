@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { signOut } from 'firebase/auth'
 import BoxNode from '../components/BoxNode.vue'
 import Canvas from '../components/Canvas.vue'
 import NodeConnectionsLayer from '../components/NodeConnectionsLayer.vue'
 import { useNodeConnections } from '../composables/useNodeConnections'
 import { loadConnections, removeConnection, saveConnection, updateConnectionDescription, type NodeConnection } from '../models/nodeConnectionRepository'
 import { currentUser } from '../auth'
+import { auth } from '../firebase'
 import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
 import { createNode, loadNodes, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
 
@@ -33,6 +35,11 @@ const route = useRoute()
 const router = useRouter()
 const isNodeDetail = computed(() => route.name === 'node-detail')
 const activeNode = computed(() => nodes.value.find((node) => node.id === route.params.nodeId))
+
+async function logout() {
+  await signOut(auth)
+  await router.push('/login')
+}
 const connectionPointer = computed(() => {
   const offset = pointerOffset.value
   return offset && {
@@ -316,6 +323,11 @@ function openNode(node: Node) {
 </script>
 
 <template>
+  <header v-if="currentUser">
+    <span>{{ currentUser.email }}</span>
+    <button v-if="!isNodeDetail" type="button" @click="logout">로그아웃</button>
+  </header>
+
   <main
     v-show="!isNodeDetail"
     ref="workspace"
@@ -330,11 +342,12 @@ function openNode(node: Node) {
     @lostpointercapture="stopPan"
     @wheel.prevent="zoomAtCenter"
   >
-    <div class="workspace-tools">
-      <button type="button" :disabled="loading || loadFailed" @click="addNode">노드 추가</button>
-      <button type="button" :disabled="!nodes.length" @click="fitNodes">모든 노드 보기</button>
-    </div>
-    <Canvas />
+    <Canvas
+      :add-disabled="loading || loadFailed"
+      :fit-disabled="!nodes.length"
+      @add-node="addNode"
+      @fit-nodes="fitNodes"
+    />
     <div
       ref="canvas"
       class="canvas"
@@ -415,19 +428,6 @@ function openNode(node: Node) {
   left: 50%;
   transform-origin: 0 0;
   pointer-events: none;
-}
-
-.workspace-tools {
-  position: absolute;
-  top: 1rem;
-  left: 1rem;
-  z-index: 1;
-  display: flex;
-  gap: 0.5rem;
-}
-
-.workspace-tools button {
-  padding: 0.5rem 0.75rem;
 }
 
 .storage-status {
