@@ -7,11 +7,13 @@ import { useNodeConnections } from '../composables/useNodeConnections'
 import { loadConnections, removeConnection, saveConnection, updateConnectionDescription, type NodeConnection } from '../models/nodeConnectionRepository'
 import { currentUser } from '../auth'
 import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
+import { groupNodesByParent } from '../models/groupNodesByParent'
 import { createNode, loadNodes, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
 
 defineOptions({ name: 'WorkspaceCanvas' })
 
 const nodes = ref<Node[]>([])
+const nodesByParent = computed(() => groupNodesByParent(nodes.value))
 const selectedNodeId = ref<string | null>(null)
 const uid = computed(() => currentUser.value?.uid)
 const loading = ref(false)
@@ -32,6 +34,11 @@ const panStart = ref<{ pointerId: number; x: number; y: number } | null>(null)
 const isPanning = ref(false)
 const route = useRoute()
 const router = useRouter()
+const currentNodeId = computed(() => {
+  const nodeId = route.params.nodeId
+  return typeof nodeId === 'string' ? nodeId : null
+})
+const visibleNodes = computed(() => nodesByParent.value.get(currentNodeId.value) ?? [])
 const isNodeDetail = computed(() => route.name === 'node-detail')
 const activeNode = computed(() => nodes.value.find((node) => node.id === route.params.nodeId))
 
