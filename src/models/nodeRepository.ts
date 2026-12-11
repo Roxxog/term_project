@@ -18,7 +18,8 @@ export async function loadNodes(uid: string) {
 
   return snapshot.docs.map((document) => {
     const data = document.data()
-    const node = new Node(document.id)
+    const parentId = typeof data.parentId === 'string' ? data.parentId : null
+    const node = new Node(document.id, parentId)
     node.title = typeof data.title === 'string' ? data.title : ''
     node.description = typeof data.description === 'string' ? data.description : ''
     node.x = Number.isFinite(data.x) ? data.x : 0
