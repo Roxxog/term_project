@@ -1,56 +1,50 @@
-firestore.ts 에서 직접 firebase의 키를 설정해주세요
+# Term Project — 지식 저장소
 
-# .
+노드, 연결선, 텍스트 박스로 학습 내용을 정리하는 Vue 웹 애플리케이션이다. Firebase Authentication으로 로그인하고, 사용자가 만든 항목은 Cloud Firestore에 저장한다.
 
-This template should help get you started developing with Vue 3 in Vite.
+## 1. 설치
 
-## Recommended IDE Setup
-
-[VS Code](https://code.visualstudio.com/) + [Vue (Official)](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
-
-## Recommended Browser Setup
-
-- Chromium-based browsers (Chrome, Edge, Brave, etc.):
-  - [Vue.js devtools](https://chromewebstore.google.com/detail/vuejs-devtools/nhdogjmejiglipccpnnnanhbledajbpd)
-  - [Turn on Custom Object Formatter in Chrome DevTools](http://bit.ly/object-formatters)
-- Firefox:
-  - [Vue.js devtools](https://addons.mozilla.org/en-US/firefox/addon/vue-js-devtools/)
-  - [Turn on Custom Object Formatter in Firefox DevTools](https://fxdx.dev/firefox-devtools-custom-object-formatters/)
-
-## Type Support for `.vue` Imports in TS
-
-TypeScript cannot handle type information for `.vue` imports by default, so we replace the `tsc` CLI with `vue-tsc` for type checking. In editors, we need [Volar](https://marketplace.visualstudio.com/items?itemName=Vue.volar) to make the TypeScript language service aware of `.vue` types.
-
-## Customize configuration
-
-See [Vite Configuration Reference](https://vite.dev/config/).
-
-## Project Setup
+Node.js 22.18 이상인 22.x 버전 또는 Node.js 24.12 이상이 필요하다. 저장소를 내려받은 뒤 프로젝트 폴더에서 아래 명령을 실행한다.
 
 ```sh
-npm install
+git clone https://github.com/Roxxog/term_project.git
+cd term_project
+npm ci
 ```
 
-### Compile and Hot-Reload for Development
+## 2. Firebase 설정
+
+1. Firebase 프로젝트에 웹 앱을 등록하고 웹 앱의 설정 값을 확인한다.
+2. Firebase Authentication에서 이메일/비밀번호 로그인 방식을 활성화한다.
+3. Cloud Firestore의 기본 데이터베이스를 만들고, Firebase 콘솔의 Firestore 규칙에 이 저장소의 `firestore.rules` 내용을 적용한다.
+4. 프로젝트 루트의 `.env.example`을 `.env.local`로 복사하고 아래 항목을 해당 Firebase 웹 앱의 값으로 채운다.
+
+| 환경 변수 | Firebase 웹 앱 설정 값 |
+|---|---|
+| `VITE_FIREBASE_API_KEY` | `apiKey` |
+| `VITE_FIREBASE_AUTH_DOMAIN` | `authDomain` |
+| `VITE_FIREBASE_PROJECT_ID` | `projectId` |
+| `VITE_FIREBASE_APP_ID` | `appId` |
+
+Firestore는 사용자 UID 아래에 `nodes`, `connections`, `textBoxes` 컬렉션을 둔다. `firestore.rules`는 로그인한 사용자의 UID가 문서 경로의 UID와 일치할 때만 접근을 허용하며, 연결선의 생성과 수정에는 추가 조건을 적용한다.
+
+## 3. 로컬 실행
 
 ```sh
 npm run dev
 ```
 
-### Type-Check, Compile and Minify for Production
+터미널에 표시된 로컬 주소를 브라우저에서 연다. 회원가입 또는 로그인한 뒤 홈에서 노드와 텍스트 박스를 추가할 수 있다.
 
-```sh
-npm run build
-```
+## 4. 빌드와 테스트
 
-### Run Unit Tests with [Vitest](https://vitest.dev/)
+| 명령 | 동작 |
+|---|---|
+| `npm run build` | 타입 검사와 프로덕션 빌드를 실행한다. 결과물은 `dist/`에 생성된다. |
+| `npm run preview` | 빌드한 `dist/`를 로컬에서 미리 본다. 빌드 후 실행한다. |
+| `npm run test:unit -- --run` | Vitest 단위 테스트를 한 번 실행한다. |
+| `npm run type-check` | TypeScript 타입 검사만 실행한다. |
 
-```sh
-npm run test:unit
-```
+단위 테스트는 저장소의 모의 구현을 사용한다. 실제 Firebase 연동은 로컬 화면에서 회원가입·로그인한 뒤 항목을 저장하고, 새로고침 후 같은 데이터가 다시 표시되는지 확인한다.
 
-### Lint with [ESLint](https://eslint.org/)
-
-```sh
-npm run lint
-```
+Windows PowerShell에서 `npm.ps1`이 실행 정책에 의해 차단되면 위 명령의 `npm` 대신 `npm.cmd`를 사용한다.
