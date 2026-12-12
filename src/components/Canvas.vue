@@ -11,6 +11,7 @@ import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
 import type { TextBox } from '../models/TextBox'
 import { createTextBox, loadTextBoxes, saveTextBox } from '../models/textBoxRepository'
 import { groupNodesByParent } from '../models/groupNodesByParent'
+import { getPlacement, placeAtCenter, placeBesideParent } from '../models/placementStrategy'
 import { createNode, loadNodes, moveNodesBetweenGroups, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
 
 defineOptions({ name: 'WorkspaceCanvas' })
@@ -344,7 +345,8 @@ function finishTextBoxMove(textBox: TextBox, event: PointerEvent) {
   const target = targetId === null ? undefined : nodesById.value.get(targetId)
   if (target && target.getParentId() === textBox.parentId) {
     textBox.parentId = target.id
-    textBox.moveTo(-textBox.width / 2, -textBox.height / 2)
+    const { x, y } = getPlacement(textBox, target, placeAtCenter)
+    textBox.moveTo(x, y)
   }
   void persistTextBox(textBox)
 }
@@ -355,7 +357,8 @@ function moveTextBoxUp(textBox: TextBox) {
   if (!parent) return
 
   textBox.parentId = parent.getParentId()
-  textBox.moveTo(parent.x + 160, parent.y - textBox.height / 2)
+  const { x, y } = getPlacement(textBox, parent, placeBesideParent)
+  textBox.moveTo(x, y)
   void persistTextBox(textBox)
 }
 
@@ -368,14 +371,16 @@ async function finishNodeMove(node: Node, event: PointerEvent, origin: { x: numb
     return
   }
   node.moveTo(origin.x, origin.y)
-  await moveNodesWithConnections(node, target, { parentId: target.id, x: 0, y: 0 })
+  const position = getPlacement(node, target, placeAtCenter)
+  await moveNodesWithConnections(node, target, { parentId: target.id, ...position })
 }
 
 function moveNodeUp(node: Node) {
   const parentId = node.getParentId()
   const parent = parentId === null ? undefined : nodesById.value.get(parentId)
   if (!parent) return
-  void moveNodesWithConnections(node, parent, { parentId: parent.getParentId(), x: parent.x + 160, y: parent.y })
+  const position = getPlacement(node, parent, placeBesideParent)
+  void moveNodesWithConnections(node, parent, { parentId: parent.getParentId(), ...position })
 }
 
 function moveNodesWithConnections(node: Node, anchor: Node, destination: Pick<Node, 'parentId' | 'x' | 'y'>) {

@@ -122,7 +122,9 @@ it('drops a text box into a node and moves it back to the parent canvas', async 
     await textBox.trigger('pointermove', { pointerId: 1, clientX: 120, clientY: 20 })
     expect(wrapper.get('[data-drop-target]').element).toBe(target.element)
     await textBox.trigger('pointerup', { pointerId: 1, clientX: 120, clientY: 20 })
-    expect(saveTextBox).toHaveBeenLastCalledWith('owner', expect.objectContaining({ parentId: 'parent' }))
+    expect(saveTextBox).toHaveBeenLastCalledWith('owner', expect.objectContaining({
+      parentId: 'parent', x: -96, y: -40,
+    }))
     expect(wrapper.find('.canvas-text-box').exists()).toBe(false)
     expect(wrapper.find('[data-drop-target]').exists()).toBe(false)
 
@@ -130,7 +132,9 @@ it('drops a text box into a node and moves it back to the parent canvas', async 
     await flushPromises()
     expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('노드에 넣을 메모')
     await wrapper.get('.text-box-actions button').trigger('click')
-    expect(saveTextBox).toHaveBeenLastCalledWith('owner', expect.objectContaining({ parentId: null, x: 160 }))
+    expect(saveTextBox).toHaveBeenLastCalledWith('owner', expect.objectContaining({
+      parentId: null, x: 160, y: -40,
+    }))
     expect(wrapper.find('.canvas-text-box').exists()).toBe(false)
 
     Object.assign(route, { name: 'home', params: {} })
