@@ -18,7 +18,7 @@ export abstract class CanvasItem {
     this.y = y
   }
 
-  reparent(parentId: string | null, x: number, y: number) {
+  moveToNodeGroup(parentId: string | null, x: number, y: number) {
     this.parentId = parentId
     this.moveTo(x, y)
   }
