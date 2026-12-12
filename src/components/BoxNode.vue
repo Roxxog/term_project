@@ -16,7 +16,7 @@ const emit = defineEmits<{
   confirmTitle: []
   changeColor: [color: NodeColor]
   changeTitleColor: [color: NodeTitleColor]
-  move: [x: number, y: number]
+  move: [x: number, y: number, event: PointerEvent]
   moveEnd: []
   select: []
   startConnection: [event: MouseEvent]
@@ -63,7 +63,7 @@ function drag(event: PointerEvent) {
   if (!isDragging.value && Math.hypot(x - props.node.x, y - props.node.y) * props.zoom < 4) return
 
   isDragging.value = true
-  emit('move', x, y)
+  emit('move', x, y, event)
 }
 
 function stopDrag(event: PointerEvent) {
@@ -209,6 +209,11 @@ function stopDrag(event: PointerEvent) {
 
 .box-node--connection-target {
   cursor: crosshair;
+}
+
+.box-node[data-drop-target] {
+  outline: 3px solid #087f5b;
+  outline-offset: 3px;
 }
 
 .node-actions {

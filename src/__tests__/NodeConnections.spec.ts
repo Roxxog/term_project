@@ -99,6 +99,43 @@ it('creates and saves a node under the currently open parent', async () => {
   }
 })
 
+it('finds the top node beneath the dragged card and clears the target when dragging ends', async () => {
+  const wrapper = mount(HomeView)
+  const originalHitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint')
+  const elementsFromPoint = vi.fn()
+  Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: elementsFromPoint })
+
+  try {
+    await flushPromises()
+    const source = wrapper.get<HTMLElement>('[data-node-id="a"]')
+    const target = wrapper.get<HTMLElement>('[data-node-id="b"]')
+    const lower = wrapper.get<HTMLElement>('[data-node-id="c"]')
+    Object.defineProperty(source.element, 'setPointerCapture', { value: vi.fn() })
+    vi.spyOn(target.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(90, 0, 60, 60))
+    vi.spyOn(lower.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(90, 0, 60, 60))
+    elementsFromPoint.mockReturnValue([source.element, target.get('span').element, lower.element])
+
+    await source.trigger('pointerdown', { button: 0, pointerId: 1, clientX: 0, clientY: 10 })
+    await source.trigger('pointermove', { pointerId: 1, clientX: 100, clientY: 20 })
+    expect(elementsFromPoint).toHaveBeenLastCalledWith(100, 20)
+    expect(wrapper.get('[data-drop-target]').element).toBe(target.element)
+
+    elementsFromPoint.mockReturnValue([source.element])
+    await source.trigger('pointermove', { pointerId: 1, clientX: 200, clientY: 20 })
+    expect(wrapper.find('[data-drop-target]').exists()).toBe(false)
+
+    elementsFromPoint.mockReturnValue([source.element, target.element])
+    await source.trigger('pointermove', { pointerId: 1, clientX: 120, clientY: 20 })
+    expect(wrapper.get('[data-drop-target]').element).toBe(target.element)
+    await source.trigger('pointerup', { pointerId: 1, clientX: 120, clientY: 20 })
+    expect(wrapper.find('[data-drop-target]').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+    if (originalHitTest) Object.defineProperty(document, 'elementsFromPoint', originalHitTest)
+    else Reflect.deleteProperty(document, 'elementsFromPoint')
+  }
+})
+
 it('shows the parent destination and navigates up to the parent and home', async () => {
   const route = useRoute()
   const push = vi.mocked(useRouter().push)

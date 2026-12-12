@@ -16,6 +16,7 @@ const nodes = ref<Node[]>([])
 const nodesByParent = ref(new Map<string | null, Node[]>())
 const nodesById = computed(() => new Map(nodes.value.map((node) => [node.id, node])))
 const selectedNodeId = ref<string | null>(null)
+const dropTargetId = ref<string | null>(null)
 const uid = computed(() => currentUser.value?.uid)
 const loading = ref(false)
 const loadFailed = ref(false)
@@ -111,6 +112,7 @@ onMounted(() => window.addEventListener('keydown', handleEscape))
 onUnmounted(() => window.removeEventListener('keydown', handleEscape))
 watch(currentNodeId, () => {
   selectedNodeId.value = null
+  dropTargetId.value = null
   nodeConnections.cancel()
   selectedConnection.value = null
 })
@@ -124,6 +126,7 @@ watch(uid, async (owner, _previous, onCleanup) => {
   connectionWrite.value = null
   savedNodeIds.clear()
   selectedNodeId.value = null
+  dropTargetId.value = null
   loadFailed.value = false
   writeError.value = ''
   loading.value = !!owner
@@ -254,6 +257,30 @@ function addNode() {
   const siblings = nodesByParent.value.get(parentId)
   if (siblings) siblings.push(node)
   else nodesByParent.value.set(parentId, [node])
+}
+
+function findDropTarget(draggedNodeId: string, { clientX, clientY }: PointerEvent) {
+  for (const element of document.elementsFromPoint(clientX, clientY)) {
+    const card = element.closest<HTMLElement>('[data-node-id]')
+    const targetId = card?.dataset.nodeId
+    if (!card || !targetId || targetId === draggedNodeId || !canvas.value?.contains(card)) continue
+
+    const { left, right, top, bottom } = card.getBoundingClientRect()
+    if (clientX >= left && clientX <= right && clientY >= top && clientY <= bottom) {
+      return targetId
+    }
+  }
+  return null
+}
+
+function moveNode(node: Node, x: number, y: number, event: PointerEvent) {
+  node.moveTo(x, y)
+  dropTargetId.value = findDropTarget(node.id, event)
+}
+
+function finishNodeMove(node: Node) {
+  dropTargetId.value = null
+  void persistNode(node, { x: node.x, y: node.y })
 }
 
 function startPan(event: PointerEvent) {
@@ -415,6 +442,8 @@ function openParent() {
         v-for="node in visibleNodes"
         :key="node.id"
         :node="node"
+        :data-node-id="node.id"
+        :data-drop-target="dropTargetId === node.id ? '' : undefined"
         :zoom="zoom"
         :selected="selectedNodeId === node.id"
         :connecting="sourceId !== null"
@@ -430,8 +459,8 @@ function openParent() {
         @confirm-title="confirmTitle(node)"
         @change-color="changeColor(node, $event)"
         @change-title-color="changeTitleColor(node, $event)"
-        @move="(x, y) => node.moveTo(x, y)"
-        @move-end="persistNode(node, { x: node.x, y: node.y })"
+        @move="(x, y, event) => moveNode(node, x, y, event)"
+        @move-end="finishNodeMove(node)"
       />
     </div>
   </main>
