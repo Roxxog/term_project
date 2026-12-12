@@ -9,8 +9,8 @@ function nodeCollection(uid: string) {
   return collection(db, 'users', uid, 'nodes')
 }
 
-export function createNode(uid: string) {
-  return new Node(doc(nodeCollection(uid)).id)
+export function createNode(uid: string, parentId: string | null = null) {
+  return new Node(doc(nodeCollection(uid)).id, parentId)
 }
 
 export async function loadNodes(uid: string) {

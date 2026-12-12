@@ -41,6 +41,11 @@ const currentNodeId = computed(() => {
 })
 const visibleNodes = computed(() => nodesByParent.value.get(currentNodeId.value) ?? [])
 const isNodeDetail = computed(() => route.name === 'node-detail')
+const canAddNode = computed(() => {
+  if (!uid.value || loading.value || loadFailed.value) return false
+  const parentId = currentNodeId.value
+  return parentId === null ? !isNodeDetail.value : nodesById.value.has(parentId)
+})
 const parents = computed(() => {
   const currentId = currentNodeId.value
   if (currentId === null) return []
@@ -238,10 +243,11 @@ function deleteConnection() {
 }
 
 function addNode() {
-  if (!uid.value || loading.value || loadFailed.value || isNodeDetail.value) return
+  const owner = uid.value
+  if (!owner || !canAddNode.value) return
   selectedNodeId.value = null
   selectedConnection.value = null
-  const node = createNode(uid.value)
+  const node = createNode(owner, currentNodeId.value)
   node.moveTo(-viewX.value / zoom.value, -viewY.value / zoom.value)
   nodes.value.push(node)
   const parentId = node.getParentId()
@@ -386,7 +392,7 @@ function openParent() {
       <button v-if="isNodeDetail && !loading" type="button" @click="openParent">
         ← {{ parentTitle }}
       </button>
-      <button type="button" :disabled="loading || loadFailed || isNodeDetail" @click="addNode">노드 추가</button>
+      <button type="button" :disabled="!canAddNode" @click="addNode">노드 추가</button>
       <button type="button" :disabled="!visibleNodes.length" @click="fitNodes">모든 노드 보기</button>
     </div>
     <div

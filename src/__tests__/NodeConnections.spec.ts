@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { useRoute, useRouter } from 'vue-router'
 import { Node } from '../models/Node'
 import * as grouping from '../models/groupNodesByParent'
-import { createNode } from '../models/nodeRepository'
+import { createNode, saveNode } from '../models/nodeRepository'
 import HomeView from '../views/HomeView.vue'
 import { currentUser } from '../auth'
 import { loadConnections, saveConnection, updateConnectionDescription, removeConnection } from '../models/nodeConnectionRepository'
@@ -66,6 +66,36 @@ it('adds and removes a node without regrouping the loaded nodes', async () => {
   } finally {
     wrapper.unmount()
     groupNodes.mockRestore()
+  }
+})
+
+it('creates and saves a node under the currently open parent', async () => {
+  const route = useRoute()
+  Object.assign(route, { name: 'node-detail', params: { nodeId: 'a' } })
+  vi.mocked(createNode).mockImplementationOnce((_uid, parentId) => new Node('new-child', parentId))
+  const wrapper = mount(HomeView)
+
+  try {
+    await flushPromises()
+    const addButton = wrapper.get<HTMLButtonElement>('.workspace-tools button:nth-child(2)')
+    expect(addButton.element.disabled).toBe(false)
+    await addButton.trigger('click')
+    expect(createNode).toHaveBeenLastCalledWith('owner', 'a')
+
+    await wrapper.get('.box-node input').setValue('새 하위 노드')
+    await wrapper.get('.box-node form').trigger('submit')
+    await flushPromises()
+    expect(saveNode).toHaveBeenLastCalledWith(
+      'owner', expect.objectContaining({ id: 'new-child', parentId: 'a' }), { title: '새 하위 노드' },
+    )
+    expect(wrapper.find('[aria-label="새 하위 노드"]').exists()).toBe(true)
+
+    Object.assign(route, { name: 'home', params: {} })
+    await flushPromises()
+    expect(wrapper.find('[aria-label="새 하위 노드"]').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+    Object.assign(route, { name: 'home', params: {} })
   }
 })
 
