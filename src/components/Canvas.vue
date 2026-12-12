@@ -40,7 +40,6 @@ const currentNodeId = computed(() => {
 })
 const visibleNodes = computed(() => nodesByParent.value.get(currentNodeId.value) ?? [])
 const isNodeDetail = computed(() => route.name === 'node-detail')
-const activeNode = computed(() => nodes.value.find((node) => node.id === route.params.nodeId))
 
 const connectionPointer = computed(() => {
   const offset = pointerOffset.value
@@ -81,8 +80,8 @@ function selectConnection(connection: NodeConnection) {
 
 onMounted(() => window.addEventListener('keydown', handleEscape))
 onUnmounted(() => window.removeEventListener('keydown', handleEscape))
-watch(isNodeDetail, (detail) => {
-  if (!detail) return
+watch(currentNodeId, () => {
+  selectedNodeId.value = null
   nodeConnections.cancel()
   selectedConnection.value = null
 })
@@ -146,12 +145,6 @@ function changeColor(node: Node, color: NodeColor) {
 function changeTitleColor(node: Node, color: NodeTitleColor) {
   node.setTitleColor(color)
   void persistNode(node, { titleColor: color })
-}
-
-async function saveDescription(node: Node, description: string) {
-  const saved = await persistNode(node, { description })
-  if (saved) node.setDescription(description)
-  return saved
 }
 
 async function writeConnection<T>(
@@ -219,7 +212,7 @@ function deleteConnection() {
 }
 
 function addNode() {
-  if (!uid.value || loading.value || loadFailed.value) return
+  if (!uid.value || loading.value || loadFailed.value || isNodeDetail.value) return
   selectedNodeId.value = null
   selectedConnection.value = null
   const node = createNode(uid.value)
@@ -270,7 +263,7 @@ function zoomAtCenter(event: WheelEvent) {
 }
 
 function fitNodes() {
-  if (!workspace.value || !canvas.value || !nodes.value.length) return
+  if (!workspace.value || !canvas.value || !visibleNodes.value.length) return
 
   const bounds = workspace.value.getBoundingClientRect()
   const origin = canvas.value.getBoundingClientRect()
@@ -326,7 +319,6 @@ function openNode(node: Node) {
 
 <template>
   <main
-    v-show="!isNodeDetail"
     ref="workspace"
     class="workspace"
     :class="{ 'workspace--panning': isPanning, 'workspace--connecting': sourceId }"
@@ -341,8 +333,8 @@ function openNode(node: Node) {
   >
     <span class="canvas-label">Canvas</span>
     <div class="workspace-tools">
-      <button type="button" :disabled="loading || loadFailed" @click="addNode">노드 추가</button>
-      <button type="button" :disabled="!nodes.length" @click="fitNodes">모든 노드 보기</button>
+      <button type="button" :disabled="loading || loadFailed || isNodeDetail" @click="addNode">노드 추가</button>
+      <button type="button" :disabled="!visibleNodes.length" @click="fitNodes">모든 노드 보기</button>
     </div>
     <div
       ref="canvas"
@@ -350,7 +342,7 @@ function openNode(node: Node) {
       :style="{ transform: `translate(${viewX}px, ${viewY}px) scale(${zoom})` }"
     >
       <NodeConnectionsLayer
-        :nodes="nodes"
+        :nodes="visibleNodes"
         :connections="connections"
         :selected="selectedConnection"
         :source-id="sourceId"
@@ -361,7 +353,7 @@ function openNode(node: Node) {
         @remove="deleteConnection"
       />
       <BoxNode
-        v-for="node in nodes"
+        v-for="node in visibleNodes"
         :key="node.id"
         :node="node"
         :zoom="zoom"
@@ -384,16 +376,8 @@ function openNode(node: Node) {
       />
     </div>
   </main>
-  <RouterView v-slot="{ Component }">
-    <component
-      :is="Component"
-      v-if="Component && !loading && !loadFailed"
-      :key="String(route.params.nodeId)"
-      :node="activeNode"
-      :owner-id="uid"
-      :save-description="saveDescription"
-    />
-  </RouterView>
+  <!-- 기존 설명 화면은 텍스트 객체 기능을 추가할 때까지 숨깁니다. -->
+  <!-- <RouterView /> -->
   <p v-if="loadFailed" class="storage-status" role="alert">노드와 연결선을 불러오지 못했습니다. 설정을 확인하고 새로고침해 주세요.</p>
   <div v-else-if="writeError" class="storage-status" role="alert">
     {{ writeError }} <button type="button" @click="writeError = ''">닫기</button>

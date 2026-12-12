@@ -14,8 +14,8 @@ vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn() }),
 }))
 vi.mock('../models/nodeRepository', () => ({
-  loadNodes: async () => ['a', 'b', 'c'].map((id, index) => {
-    const node = new Node(id)
+  loadNodes: async () => ['a', 'b', 'c', 'child'].map((id, index) => {
+    const node = new Node(id, id === 'child' ? 'a' : null)
     node.draftTitle = id
     node.confirmTitle()
     node.moveTo(index * 100, index === 2 ? 100 : 0)
@@ -129,12 +129,17 @@ it('creates and removes individual connections while preserving their nodes', as
 it('restores only the signed-in account connections when the workspace is opened again', async () => {
   const user = currentUser.value
   vi.mocked(loadConnections).mockImplementation(async (uid) =>
-    uid === 'owner' ? [{ from: 'a', to: 'b', description: '저장된 설명' }] : [],
+    uid === 'owner' ? [
+      { from: 'a', to: 'b', description: '저장된 설명' },
+      { from: 'b', to: 'child', description: '다른 그룹 연결' },
+    ] : [],
   )
   const wrapper = mount(HomeView, { global: { stubs: { RouterView: true } } })
   try {
     await flushPromises()
     expect(wrapper.get('.connection-description').text()).toBe('저장된 설명')
+    expect(wrapper.find('[aria-label="child"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="b ↔ child 연결선"]').exists()).toBe(false)
     currentUser.value = null
     await flushPromises()
     expect(wrapper.find('svg line').exists()).toBe(false)
