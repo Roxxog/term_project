@@ -298,7 +298,7 @@ function addNode() {
   node.moveTo(-viewX.value / zoom.value, -viewY.value / zoom.value)
   nodes.value.push(node)
   addToParentGroup(node)
-  undoHistory.record(async () => Boolean(await deleteNode(node.id, false)))
+  undoHistory.record(async () => Boolean(await deleteNode(node.id)))
 }
 
 function addTextBox() {
@@ -527,12 +527,15 @@ function fitNodes() {
   zoom.value = nextZoom
 }
 
-function executeDeleteNode(id: string) {
+async function executeDeleteNode(id: string) {
+  const owner = uid.value
   const command = new DeleteNodeCommand(id, deleteNode)
-  void command.execute()
+  if (await command.execute() && uid.value === owner) {
+    undoHistory.record(() => command.undo())
+  }
 }
 
-async function deleteNode(id: string, recordUndo = true): Promise<(() => Promise<boolean>) | null> {
+async function deleteNode(id: string): Promise<(() => Promise<boolean>) | null> {
   const owner = uid.value
   const node = nodesById.value.get(id)
   if (!owner || !node || connectionWrite.value || reparenting.value || deleting.has(id)) return null
@@ -549,9 +552,7 @@ async function deleteNode(id: string, recordUndo = true): Promise<(() => Promise
     nodes.value = nodes.value.filter((node) => node.id !== id)
     nodeConnections.removeNode(id)
     if (selectedNodeId.value === id) selectedNodeId.value = null
-    const restore = () => restoreDeletedNode(owner, node, wasSaved)
-    if (recordUndo) undoHistory.record(restore)
-    return restore
+    return () => restoreDeletedNode(owner, node, wasSaved)
   } catch {
     if (uid.value === owner) writeError.value = '노드를 삭제하지 못했습니다. 다시 시도해 주세요.'
     return null
