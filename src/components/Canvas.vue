@@ -2,17 +2,21 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import BoxNode from './BoxNode.vue'
+import TextBoxView from './TextBox.vue'
 import NodeConnectionsLayer from './NodeConnectionsLayer.vue'
 import { useNodeConnections } from '../composables/useNodeConnections'
 import { loadConnections, removeConnection, saveConnection, updateConnectionDescription, type NodeConnection } from '../models/nodeConnectionRepository'
 import { currentUser } from '../auth'
 import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
+import { TextBox } from '../models/TextBox'
 import { groupNodesByParent } from '../models/groupNodesByParent'
 import { createNode, loadNodes, moveNodesBetweenGroups, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
 
 defineOptions({ name: 'WorkspaceCanvas' })
 
 const nodes = ref<Node[]>([])
+const textBoxes = ref<TextBox[]>([])
+let nextTextBoxId = 0
 const nodesByParent = ref(new Map<string | null, Node[]>())
 const nodesById = computed(() => new Map(nodes.value.map((node) => [node.id, node])))
 const selectedNodeId = ref<string | null>(null)
@@ -42,8 +46,9 @@ const currentNodeId = computed(() => {
   return typeof nodeId === 'string' ? nodeId : null
 })
 const visibleNodes = computed(() => nodesByParent.value.get(currentNodeId.value) ?? [])
+const visibleTextBoxes = computed(() => textBoxes.value.filter(({ parentId }) => parentId === currentNodeId.value))
 const isNodeDetail = computed(() => route.name === 'node-detail')
-const canAddNode = computed(() => {
+const canAddCanvasItem = computed(() => {
   if (!uid.value || loading.value || loadFailed.value) return false
   const parentId = currentNodeId.value
   return parentId === null ? !isNodeDetail.value : nodesById.value.has(parentId)
@@ -122,6 +127,7 @@ watch(uid, async (owner, _previous, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
   nodes.value = []
+  textBoxes.value = []
   nodesByParent.value.clear()
   nodeConnections.reset()
   connectionWrite.value = null
@@ -248,13 +254,21 @@ function deleteConnection() {
 
 function addNode() {
   const owner = uid.value
-  if (!owner || !canAddNode.value) return
+  if (!owner || !canAddCanvasItem.value) return
   selectedNodeId.value = null
   selectedConnection.value = null
   const node = createNode(owner, currentNodeId.value)
   node.moveTo(-viewX.value / zoom.value, -viewY.value / zoom.value)
   nodes.value.push(node)
   addToParentGroup(node)
+}
+
+function addTextBox() {
+  if (!canAddCanvasItem.value) return
+  finishEditingOnWorkspaceClick()
+  const textBox = new TextBox(`text-${++nextTextBoxId}`, currentNodeId.value)
+  textBox.moveTo(-viewX.value / zoom.value - textBox.width / 2, -viewY.value / zoom.value - textBox.height / 2)
+  textBoxes.value.push(textBox)
 }
 
 function addToParentGroup(node: Node) {
@@ -492,8 +506,9 @@ function openParent() {
       <button v-if="isNodeDetail && !loading" type="button" @click="openParent">
         ← {{ parentTitle }}
       </button>
-      <button type="button" :disabled="!canAddNode" @click="addNode">노드 추가</button>
+      <button type="button" :disabled="!canAddCanvasItem" @click="addNode">노드 추가</button>
       <button type="button" :disabled="!visibleNodes.length" @click="fitNodes">모든 노드 보기</button>
+      <button type="button" :disabled="!canAddCanvasItem" @click="addTextBox">텍스트 추가</button>
     </div>
     <div
       ref="canvas"
@@ -536,6 +551,12 @@ function openParent() {
         @change-title-color="changeTitleColor(node, $event)"
         @move="(x, y, event) => moveNode(node, x, y, event)"
         @move-end="(event, origin) => finishNodeMove(node, event, origin)"
+      />
+      <TextBoxView
+        v-for="textBox in visibleTextBoxes"
+        :key="textBox.id"
+        :text-box="textBox"
+        :zoom="zoom"
       />
     </div>
   </main>

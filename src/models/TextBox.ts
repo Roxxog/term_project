@@ -4,6 +4,8 @@ export class TextBox {
   text = ''
   x = 0
   y = 0
+  width = 192
+  height = 80
 
   constructor(id: string, parentId: string | null = null) {
     this.id = id
@@ -17,5 +19,10 @@ export class TextBox {
   moveTo(x: number, y: number) {
     this.x = x
     this.y = y
+  }
+
+  resizeTo(width: number, height: number) {
+    this.width = Math.max(120, width)
+    this.height = Math.max(48, height)
   }
 }
