@@ -40,6 +40,11 @@ const currentNodeId = computed(() => {
 })
 const visibleNodes = computed(() => nodesByParent.value.get(currentNodeId.value) ?? [])
 const isNodeDetail = computed(() => route.name === 'node-detail')
+const parentNode = computed(() => {
+  const current = nodes.value.find((node) => node.id === currentNodeId.value)
+  return nodes.value.find((node) => node.id === current?.parentId)
+})
+const parentTitle = computed(() => parentNode.value ? parentNode.value.title || '제목 없는 노드' : '홈')
 
 const connectionPointer = computed(() => {
   const offset = pointerOffset.value
@@ -315,6 +320,16 @@ function openNode(node: Node) {
   finishEditingOnWorkspaceClick()
   void router.push({ name: 'node-detail', params: { nodeId: node.id } })
 }
+
+function openParent() {
+  const parent = parentNode.value
+  if (parent) {
+    openNode(parent)
+  } else {
+    finishEditingOnWorkspaceClick()
+    void router.push('/')
+  }
+}
 </script>
 
 <template>
@@ -333,6 +348,9 @@ function openNode(node: Node) {
   >
     <span class="canvas-label">Canvas</span>
     <div class="workspace-tools">
+      <button v-if="isNodeDetail && !loading" type="button" @click="openParent">
+        ← {{ parentTitle }}
+      </button>
       <button type="button" :disabled="loading || loadFailed || isNodeDetail" @click="addNode">노드 추가</button>
       <button type="button" :disabled="!visibleNodes.length" @click="fitNodes">모든 노드 보기</button>
     </div>

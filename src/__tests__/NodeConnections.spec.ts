@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
+import { useRoute, useRouter } from 'vue-router'
 import { Node } from '../models/Node'
 import HomeView from '../views/HomeView.vue'
 import { currentUser } from '../auth'
@@ -9,10 +10,12 @@ vi.mock('../auth', async () => {
   const { ref } = await import('vue')
   return { currentUser: ref({ uid: 'owner' }) }
 })
-vi.mock('vue-router', () => ({
-  useRoute: () => ({ name: 'home', params: {} }),
-  useRouter: () => ({ push: vi.fn() }),
-}))
+vi.mock('vue-router', async () => {
+  const { reactive } = await import('vue')
+  const route = reactive({ name: 'home', params: {} })
+  const push = vi.fn()
+  return { useRoute: () => route, useRouter: () => ({ push }) }
+})
 vi.mock('../models/nodeRepository', () => ({
   loadNodes: async () => ['a', 'b', 'c', 'child'].map((id, index) => {
     const node = new Node(id, id === 'child' ? 'a' : null)
@@ -32,6 +35,35 @@ vi.mock('../models/nodeConnectionRepository', () => ({
   updateConnectionDescription: vi.fn(async () => {}),
   removeConnection: vi.fn(async () => {}),
 }))
+
+it('shows the parent destination and navigates up to the parent and home', async () => {
+  const route = useRoute()
+  const push = vi.mocked(useRouter().push)
+  Object.assign(route, { name: 'node-detail', params: { nodeId: 'child' } })
+  const wrapper = mount(HomeView)
+  try {
+    await flushPromises()
+    const backButton = () => wrapper.get('.workspace-tools button:first-child')
+
+    expect(backButton().text()).toBe('← a')
+    await backButton().trigger('click')
+    expect(push).toHaveBeenLastCalledWith({ name: 'node-detail', params: { nodeId: 'a' } })
+
+    Object.assign(route, { name: 'node-detail', params: { nodeId: 'a' } })
+    await flushPromises()
+    expect(backButton().text()).toBe('← 홈')
+    await backButton().trigger('click')
+    expect(push).toHaveBeenLastCalledWith('/')
+
+    Object.assign(route, { name: 'home', params: {} })
+    await flushPromises()
+    expect(backButton().text()).toBe('노드 추가')
+  } finally {
+    wrapper.unmount()
+    Object.assign(route, { name: 'home', params: {} })
+    push.mockClear()
+  }
+})
 
 it('creates and removes individual connections while preserving their nodes', async () => {
   const wrapper = mount(HomeView, { global: { stubs: { RouterView: true } } })
