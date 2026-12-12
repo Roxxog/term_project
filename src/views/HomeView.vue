@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import WorkspaceCanvas from '../components/Canvas.vue'
+import Workspace from '../components/Workspace.vue'
 </script>
 
 <template>
-  <WorkspaceCanvas />
+  <Workspace />
 </template>
