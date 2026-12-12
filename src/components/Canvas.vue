@@ -13,7 +13,7 @@ import { createNode, loadNodes, removeNode, saveNode, updateNode, type NodeChang
 defineOptions({ name: 'WorkspaceCanvas' })
 
 const nodes = ref<Node[]>([])
-const nodesByParent = computed(() => groupNodesByParent(nodes.value))
+const nodesByParent = ref(new Map<string | null, Node[]>())
 const nodesById = computed(() => new Map(nodes.value.map((node) => [node.id, node])))
 const selectedNodeId = ref<string | null>(null)
 const uid = computed(() => currentUser.value?.uid)
@@ -114,6 +114,7 @@ watch(uid, async (owner, _previous, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
   nodes.value = []
+  nodesByParent.value.clear()
   nodeConnections.reset()
   connectionWrite.value = null
   savedNodeIds.clear()
@@ -128,6 +129,7 @@ watch(uid, async (owner, _previous, onCleanup) => {
     if (active) {
       for (const node of savedNodes) savedNodeIds.add(node.id)
       nodes.value = savedNodes
+      nodesByParent.value = groupNodesByParent(savedNodes)
       connections.value = savedConnections.filter(({ from, to }) => savedNodeIds.has(from) && savedNodeIds.has(to))
     }
   } catch {
@@ -242,6 +244,10 @@ function addNode() {
   const node = createNode(uid.value)
   node.moveTo(-viewX.value / zoom.value, -viewY.value / zoom.value)
   nodes.value.push(node)
+  const parentId = node.getParentId()
+  const siblings = nodesByParent.value.get(parentId)
+  if (siblings) siblings.push(node)
+  else nodesByParent.value.set(parentId, [node])
 }
 
 function startPan(event: PointerEvent) {
@@ -317,6 +323,16 @@ async function deleteNode(id: string) {
     await removeNode(owner, id)
     if (uid.value !== owner) return
     savedNodeIds.delete(id)
+    const node = nodesById.value.get(id)
+    if (node) {
+      const parentId = node.getParentId()
+      const siblings = nodesByParent.value.get(parentId)
+      const index = siblings?.indexOf(node) ?? -1
+      if (siblings && index !== -1) {
+        siblings.splice(index, 1)
+        if (!siblings.length) nodesByParent.value.delete(parentId)
+      }
+    }
     nodes.value = nodes.value.filter((node) => node.id !== id)
     nodeConnections.removeNode(id)
     if (selectedNodeId.value === id) selectedNodeId.value = null

@@ -2,6 +2,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import { useRoute, useRouter } from 'vue-router'
 import { Node } from '../models/Node'
+import * as grouping from '../models/groupNodesByParent'
+import { createNode } from '../models/nodeRepository'
 import HomeView from '../views/HomeView.vue'
 import { currentUser } from '../auth'
 import { loadConnections, saveConnection, updateConnectionDescription, removeConnection } from '../models/nodeConnectionRepository'
@@ -37,6 +39,35 @@ vi.mock('../models/nodeConnectionRepository', () => ({
   updateConnectionDescription: vi.fn(async () => {}),
   removeConnection: vi.fn(async () => {}),
 }))
+
+it('adds and removes a node without regrouping the loaded nodes', async () => {
+  const groupNodes = vi.spyOn(grouping, 'groupNodesByParent')
+  const node = new Node('new-node')
+  node.draftTitle = 'new-node'
+  node.confirmTitle()
+  vi.mocked(createNode).mockReturnValueOnce(node)
+  const wrapper = mount(HomeView)
+
+  try {
+    await flushPromises()
+    expect(groupNodes).toHaveBeenCalledTimes(1)
+
+    await wrapper.get('.workspace-tools button:first-child').trigger('click')
+    const added = wrapper.get('[aria-label="new-node"]')
+    expect(wrapper.findAll('.box-node')).toHaveLength(4)
+    expect(groupNodes).toHaveBeenCalledTimes(1)
+
+    await added.trigger('keydown', { key: 'Enter' })
+    await wrapper.get('[aria-label="노드 삭제"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[aria-label="new-node"]').exists()).toBe(false)
+    expect(wrapper.findAll('.box-node')).toHaveLength(3)
+    expect(groupNodes).toHaveBeenCalledTimes(1)
+  } finally {
+    wrapper.unmount()
+    groupNodes.mockRestore()
+  }
+})
 
 it('shows the parent destination and navigates up to the parent and home', async () => {
   const route = useRoute()
