@@ -9,6 +9,8 @@ import { loadConnections, removeConnection, saveConnection, updateConnectionDesc
 import { currentUser } from '../auth'
 import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
 import type { TextBox } from '../models/TextBox'
+import { DeleteNodeCommand } from '../models/DeleteNodeCommand'
+import { UndoHistory } from '../models/UndoHistory'
 import { createTextBox, loadTextBoxes, saveTextBox } from '../models/textBoxRepository'
 import { groupNodesByParent } from '../models/groupNodesByParent'
 import { getPlacement, placeAtCenter, placeBesideParent } from '../models/placementStrategy'
@@ -25,12 +27,14 @@ const nodesById = computed(() => new Map(nodes.value.map((node) => [node.id, nod
 const selectedNodeId = ref<string | null>(null)
 const dropTargetId = ref<string | null>(null)
 const reparenting = ref<string | null>(null)
+const undoHistory = UndoHistory.getInstance()
 const uid = computed(() => currentUser.value?.uid)
 const loading = ref(false)
 const loadFailed = ref(false)
 const writeError = ref('')
 const deleting = new Set<string>()
 const savedNodeIds = new Set<string>()
+const pendingNodeWrites = new WeakMap<Node, Promise<boolean>>()
 const workspace = ref<HTMLElement | null>(null)
 const canvas = ref<HTMLElement | null>(null)
 const nodeConnections = useNodeConnections()
@@ -113,13 +117,20 @@ function handleEscape(event: KeyboardEvent) {
   selectedConnection.value = null
 }
 
+function undoLastNodeChange() {
+  if (!reparenting.value && !connectionWrite.value && !deleting.size) void undoHistory.undo()
+}
+
 function selectConnection(connection: NodeConnection) {
   finishEditingOnWorkspaceClick()
   selectedConnection.value = connection
 }
 
 onMounted(() => window.addEventListener('keydown', handleEscape))
-onUnmounted(() => window.removeEventListener('keydown', handleEscape))
+onUnmounted(() => {
+  window.removeEventListener('keydown', handleEscape)
+  undoHistory.clear()
+})
 watch(currentNodeId, () => {
   selectedNodeId.value = null
   dropTargetId.value = null
@@ -130,6 +141,7 @@ watch(currentNodeId, () => {
 watch(uid, async (owner, _previous, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
+  undoHistory.clear()
   nodes.value = []
   textBoxes.value = []
   textBoxesLoading.value = !!owner
@@ -168,15 +180,26 @@ watch(uid, async (owner, _previous, onCleanup) => {
   }
 }, { immediate: true })
 
-async function persistNode(node: Node, changes: NodeChanges) {
+function persistNode(node: Node, changes: NodeChanges) {
   const owner = uid.value
-  if (!owner || deleting.has(node.id)) return false
+  if (!owner || deleting.has(node.id)) return Promise.resolve(false)
+  const previous = pendingNodeWrites.get(node) ?? Promise.resolve()
+  const write = previous.then(() => writeNode(owner, node, changes))
+  pendingNodeWrites.set(node, write)
+  void write.finally(() => {
+    if (pendingNodeWrites.get(node) === write) pendingNodeWrites.delete(node)
+  })
+  return write
+}
+
+async function writeNode(owner: string, node: Node, changes: NodeChanges) {
+  if (uid.value !== owner || deleting.has(node.id)) return false
 
   try {
     if (savedNodeIds.has(node.id)) await updateNode(owner, node.id, changes)
     else await saveNode(owner, node, changes)
 
-    if (uid.value === owner && !deleting.has(node.id)) {
+    if (uid.value === owner) {
       savedNodeIds.add(node.id)
     }
     return true
@@ -275,6 +298,7 @@ function addNode() {
   node.moveTo(-viewX.value / zoom.value, -viewY.value / zoom.value)
   nodes.value.push(node)
   addToParentGroup(node)
+  undoHistory.record(async () => Boolean(await deleteNode(node.id)))
 }
 
 function addTextBox() {
@@ -395,7 +419,11 @@ function moveNodesWithConnections(node: Node, anchor: Node, destination: Pick<No
   return reparentNodes(moves, anchor, parentId)
 }
 
-async function reparentNodes(moves: { node: Node; x: number; y: number }[], anchor: Node, parentId: string | null) {
+async function reparentNodes(
+  moves: { node: Node; x: number; y: number }[],
+  anchor: Node,
+  parentId: string | null,
+) {
   const owner = uid.value
   const first = moves[0]?.node
   const endpoints = [anchor, ...moves.map(({ node }) => node)]
@@ -499,24 +527,55 @@ function fitNodes() {
   zoom.value = nextZoom
 }
 
-async function deleteNode(id: string) {
+async function executeDeleteNode(id: string) {
   const owner = uid.value
-  if (!owner || connectionWrite.value || reparenting.value || deleting.has(id)) return
+  const command = new DeleteNodeCommand(id, deleteNode)
+  if (await command.execute() && uid.value === owner) {
+    undoHistory.record(() => command.undo())
+  }
+}
+
+async function deleteNode(id: string): Promise<(() => Promise<boolean>) | null> {
+  const owner = uid.value
+  const node = nodesById.value.get(id)
+  if (!owner || !node || connectionWrite.value || reparenting.value || deleting.has(id)) return null
 
   deleting.add(id)
   try {
-    await removeNode(owner, id)
-    if (uid.value !== owner) return
+    await pendingNodeWrites.get(node)
+    if (uid.value !== owner || nodesById.value.get(id) !== node) return null
+    const wasSaved = savedNodeIds.has(id)
+    if (wasSaved) await removeNode(owner, id)
+    if (uid.value !== owner || nodesById.value.get(id) !== node) return null
     savedNodeIds.delete(id)
-    const node = nodesById.value.get(id)
-    if (node) removeFromParentGroup(node)
+    removeFromParentGroup(node)
     nodes.value = nodes.value.filter((node) => node.id !== id)
     nodeConnections.removeNode(id)
     if (selectedNodeId.value === id) selectedNodeId.value = null
+    return () => restoreDeletedNode(owner, node, wasSaved)
   } catch {
     if (uid.value === owner) writeError.value = '노드를 삭제하지 못했습니다. 다시 시도해 주세요.'
+    return null
   } finally {
     deleting.delete(id)
+  }
+}
+
+async function restoreDeletedNode(owner: string, node: Node, wasSaved: boolean) {
+  if (uid.value !== owner || nodesById.value.has(node.id)) return false
+  reparenting.value = node.id
+  try {
+    if (wasSaved) await saveNode(owner, node, {})
+    if (uid.value !== owner) return false
+    nodes.value.push(node)
+    addToParentGroup(node)
+    if (wasSaved) savedNodeIds.add(node.id)
+    return true
+  } catch {
+    if (uid.value === owner) writeError.value = '삭제한 노드를 복원하지 못했습니다. 다시 시도해 주세요.'
+    return false
+  } finally {
+    reparenting.value = null
   }
 }
 
@@ -565,6 +624,11 @@ function openParent() {
       </button>
       <button type="button" :disabled="!canAddCanvasItem" @click="addNode">노드 추가</button>
       <button type="button" :disabled="!visibleNodes.length" @click="fitNodes">모든 노드 보기</button>
+      <button
+        type="button"
+        :disabled="!undoHistory.canUndo || reparenting !== null"
+        @click="undoLastNodeChange"
+      >실행 취소</button>
       <button type="button" :disabled="!canAddTextBox" @click="addTextBox">텍스트 추가</button>
     </div>
     <div
@@ -600,7 +664,7 @@ function openParent() {
         @connect="connectNode(node)"
         @open="openNode(node)"
         @move-up="moveNodeUp(node)"
-        @delete="deleteNode(node.id)"
+        @delete="executeDeleteNode(node.id)"
         @update:draft-title="node.draftTitle = $event"
         @edit-title="node.startTitleEditing()"
         @confirm-title="confirmTitle(node)"
