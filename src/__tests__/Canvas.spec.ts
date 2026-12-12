@@ -122,7 +122,9 @@ it('drops a text box into a node and moves it back to the parent canvas', async 
     await textBox.trigger('pointermove', { pointerId: 1, clientX: 120, clientY: 20 })
     expect(wrapper.get('[data-drop-target]').element).toBe(target.element)
     await textBox.trigger('pointerup', { pointerId: 1, clientX: 120, clientY: 20 })
-    expect(saveTextBox).toHaveBeenLastCalledWith('owner', expect.objectContaining({ parentId: 'parent' }))
+    expect(saveTextBox).toHaveBeenLastCalledWith('owner', expect.objectContaining({
+      parentId: 'parent', x: -96, y: -40,
+    }))
     expect(wrapper.find('.canvas-text-box').exists()).toBe(false)
     expect(wrapper.find('[data-drop-target]').exists()).toBe(false)
 
@@ -130,7 +132,9 @@ it('drops a text box into a node and moves it back to the parent canvas', async 
     await flushPromises()
     expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('노드에 넣을 메모')
     await wrapper.get('.text-box-actions button').trigger('click')
-    expect(saveTextBox).toHaveBeenLastCalledWith('owner', expect.objectContaining({ parentId: null, x: 160 }))
+    expect(saveTextBox).toHaveBeenLastCalledWith('owner', expect.objectContaining({
+      parentId: null, x: 160, y: -40,
+    }))
     expect(wrapper.find('.canvas-text-box').exists()).toBe(false)
 
     Object.assign(route, { name: 'home', params: {} })
@@ -156,6 +160,10 @@ it('resizes in canvas coordinates and keeps the full text visible', async () => 
 
   try {
     await handle.trigger('pointerdown', { button: 0, pointerId: 1, clientX: 20, clientY: 20 })
+    await textarea.trigger('dblclick')
+    expect(textarea.element.readOnly).toBe(true)
+    await handle.trigger('pointermove', { pointerId: 2, clientX: 120, clientY: 120 })
+    expect(wrapper.element.style.width).toBe('192px')
     await handle.trigger('pointermove', { pointerId: 1, clientX: 60, clientY: 60 })
     await handle.trigger('pointerup', { pointerId: 1 })
     expect(wrapper.element.style.width).toBe('212px')
