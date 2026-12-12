@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { useRoute, useRouter } from 'vue-router'
 import { Node } from '../models/Node'
 import * as grouping from '../models/groupNodesByParent'
-import { createNode, moveNodesBetweenGroups, saveNode, updateNode } from '../models/nodeRepository'
+import { createNode, moveNodesBetweenGroups, removeNode, saveNode, updateNode } from '../models/nodeRepository'
 import HomeView from '../views/HomeView.vue'
 import { currentUser } from '../auth'
 import { loadConnections, saveConnection, updateConnectionDescription, removeConnection } from '../models/nodeConnectionRepository'
@@ -74,6 +74,39 @@ it('adds and removes a node without regrouping the loaded nodes', async () => {
   }
 })
 
+it('undoes a node creation and restores a deleted node with its original data', async () => {
+  const wrapper = mount(HomeView)
+  const undo = () => wrapper.findAll<HTMLButtonElement>('.workspace-tools button')
+    .find((button) => button.text() === '실행 취소')!
+
+  try {
+    await flushPromises()
+    expect(undo().element.disabled).toBe(true)
+    vi.mocked(createNode).mockReturnValueOnce(new Node('undo-created'))
+    await wrapper.get('.workspace-tools button:first-child').trigger('click')
+    expect(undo().element.disabled).toBe(false)
+    await undo().trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-node-id="undo-created"]').exists()).toBe(false)
+    expect(undo().element.disabled).toBe(true)
+
+    await wrapper.get('[data-node-id="b"]').trigger('keydown', { key: 'Enter' })
+    await wrapper.get('[aria-label="노드 삭제"]').trigger('click')
+    await flushPromises()
+    expect(removeNode).toHaveBeenLastCalledWith('owner', 'b')
+    expect(wrapper.find('[data-node-id="b"]').exists()).toBe(false)
+    await undo().trigger('click')
+    await flushPromises()
+    expect(saveNode).toHaveBeenLastCalledWith(
+      'owner', expect.objectContaining({ id: 'b', title: 'b', parentId: null, x: 100, y: 0 }), {},
+    )
+    expect(wrapper.get<HTMLElement>('[data-node-id="b"]').element.style.left).toBe('100px')
+    expect(undo().element.disabled).toBe(true)
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('creates and saves a node under the currently open parent', async () => {
   const route = useRoute()
   Object.assign(route, { name: 'node-detail', params: { nodeId: 'a' } })
@@ -104,7 +137,7 @@ it('creates and saves a node under the currently open parent', async () => {
   }
 })
 
-it('moves connected nodes together and undoes the whole move from another canvas', async () => {
+it('moves directly connected nodes together and leaves the drop target in place', async () => {
   const route = useRoute()
   vi.mocked(loadConnections).mockResolvedValueOnce([{ from: 'c', to: 'a' }, { from: 'a', to: 'b' }])
   const wrapper = mount(HomeView)
@@ -164,19 +197,7 @@ it('moves connected nodes together and undoes the whole move from another canvas
 
     const undo = wrapper.findAll<HTMLButtonElement>('.workspace-tools button')
       .find((button) => button.text() === '실행 취소')
-    expect(undo?.element.disabled).toBe(false)
-    await undo!.trigger('click')
-    await flushPromises()
-    expect(moveNodesBetweenGroups).toHaveBeenLastCalledWith('owner', [
-      { id: 'a', x: 200, y: 10 }, { id: 'c', x: 200, y: 100 },
-    ], 'b', 'b', null)
     expect(undo?.element.disabled).toBe(true)
-    expect(wrapper.find('[data-node-id="a"]').exists()).toBe(false)
-
-    Object.assign(route, { name: 'home', params: {} })
-    await flushPromises()
-    expect(wrapper.get<HTMLElement>('[data-node-id="a"]').element.style.left).toBe('200px')
-    expect(wrapper.find('[aria-label="c ↔ a 연결선"]').exists()).toBe(true)
   } finally {
     wrapper.unmount()
     Object.assign(route, { name: 'home', params: {} })

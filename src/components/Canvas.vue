@@ -33,6 +33,7 @@ const loadFailed = ref(false)
 const writeError = ref('')
 const deleting = new Set<string>()
 const savedNodeIds = new Set<string>()
+const pendingNodeWrites = new WeakMap<Node, Promise<boolean>>()
 const workspace = ref<HTMLElement | null>(null)
 const canvas = ref<HTMLElement | null>(null)
 const nodeConnections = useNodeConnections()
@@ -115,8 +116,8 @@ function handleEscape(event: KeyboardEvent) {
   selectedConnection.value = null
 }
 
-function undoLastMove() {
-  if (!reparenting.value) void undoHistory.undo()
+function undoLastNodeChange() {
+  if (!reparenting.value && !connectionWrite.value && !deleting.size) void undoHistory.undo()
 }
 
 function selectConnection(connection: NodeConnection) {
@@ -178,15 +179,26 @@ watch(uid, async (owner, _previous, onCleanup) => {
   }
 }, { immediate: true })
 
-async function persistNode(node: Node, changes: NodeChanges) {
+function persistNode(node: Node, changes: NodeChanges) {
   const owner = uid.value
-  if (!owner || deleting.has(node.id)) return false
+  if (!owner || deleting.has(node.id)) return Promise.resolve(false)
+  const previous = pendingNodeWrites.get(node) ?? Promise.resolve()
+  const write = previous.then(() => writeNode(owner, node, changes))
+  pendingNodeWrites.set(node, write)
+  void write.finally(() => {
+    if (pendingNodeWrites.get(node) === write) pendingNodeWrites.delete(node)
+  })
+  return write
+}
+
+async function writeNode(owner: string, node: Node, changes: NodeChanges) {
+  if (uid.value !== owner || deleting.has(node.id)) return false
 
   try {
     if (savedNodeIds.has(node.id)) await updateNode(owner, node.id, changes)
     else await saveNode(owner, node, changes)
 
-    if (uid.value === owner && !deleting.has(node.id)) {
+    if (uid.value === owner) {
       savedNodeIds.add(node.id)
     }
     return true
@@ -285,6 +297,7 @@ function addNode() {
   node.moveTo(-viewX.value / zoom.value, -viewY.value / zoom.value)
   nodes.value.push(node)
   addToParentGroup(node)
+  undoHistory.record(() => deleteNode(node.id, false))
 }
 
 function addTextBox() {
@@ -409,31 +422,29 @@ async function reparentNodes(
   moves: { node: Node; x: number; y: number }[],
   anchor: Node,
   parentId: string | null,
-  recordUndo = true,
-): Promise<boolean> {
+) {
   const owner = uid.value
   const first = moves[0]?.node
   const endpoints = [anchor, ...moves.map(({ node }) => node)]
   if (!owner || !first || reparenting.value || connectionWrite.value ||
-    endpoints.some(({ id }) => deleting.has(id))) return false
+    endpoints.some(({ id }) => deleting.has(id))) return
 
   const previousParentId = first.getParentId()
-  const previousPositions = moves.map(({ node }) => ({ node, x: node.x, y: node.y }))
   const isCurrent = () => uid.value === owner &&
     endpoints.every((endpoint) => nodesById.value.get(endpoint.id) === endpoint)
   reparenting.value = first.id
   try {
     for (const endpoint of endpoints) {
-      if (uid.value !== owner || nodesById.value.get(endpoint.id) !== endpoint) return false
+      if (uid.value !== owner || nodesById.value.get(endpoint.id) !== endpoint) return
       if (!savedNodeIds.has(endpoint.id)) {
         if (endpoint.isEditingTitle) endpoint.confirmTitle()
-        if (!await persistNode(endpoint, {})) return false
+        if (!await persistNode(endpoint, {})) return
       }
     }
-    if (!isCurrent()) return false
+    if (!isCurrent()) return
     const placements = moves.map(({ node, x, y }) => ({ id: node.id, x, y }))
     await moveNodesBetweenGroups(owner, placements, anchor.id, previousParentId, parentId)
-    if (!isCurrent()) return false
+    if (!isCurrent()) return
 
     for (const { node, x, y } of moves) {
       removeFromParentGroup(node)
@@ -442,22 +453,10 @@ async function reparentNodes(
       addToParentGroup(node)
       if (selectedNodeId.value === node.id) selectedNodeId.value = null
     }
-    if (recordUndo) {
-      undoHistory.record(() => {
-        if (!isCurrent() || moves.some(({ node }) => node.getParentId() !== parentId)) {
-          undoHistory.clear()
-          writeError.value = '이동한 노드의 상태가 바뀌어 실행 취소할 수 없습니다.'
-          return Promise.resolve(false)
-        }
-        return reparentNodes(previousPositions, anchor, previousParentId, false)
-      })
-    }
-    return true
   } catch {
     if (isCurrent()) {
       writeError.value = '노드를 이동하지 못했습니다. 다시 시도해 주세요.'
     }
-    return false
   } finally {
     reparenting.value = null
   }
@@ -527,24 +526,50 @@ function fitNodes() {
   zoom.value = nextZoom
 }
 
-async function deleteNode(id: string) {
+async function deleteNode(id: string, recordUndo = true): Promise<boolean> {
   const owner = uid.value
-  if (!owner || connectionWrite.value || reparenting.value || deleting.has(id)) return
+  const node = nodesById.value.get(id)
+  if (!owner || !node || connectionWrite.value || reparenting.value || deleting.has(id)) return false
 
   deleting.add(id)
   try {
-    await removeNode(owner, id)
-    if (uid.value !== owner) return
+    await pendingNodeWrites.get(node)
+    if (uid.value !== owner || nodesById.value.get(id) !== node) return false
+    const wasSaved = savedNodeIds.has(id)
+    if (wasSaved) await removeNode(owner, id)
+    if (uid.value !== owner || nodesById.value.get(id) !== node) return false
     savedNodeIds.delete(id)
-    const node = nodesById.value.get(id)
-    if (node) removeFromParentGroup(node)
+    removeFromParentGroup(node)
     nodes.value = nodes.value.filter((node) => node.id !== id)
     nodeConnections.removeNode(id)
     if (selectedNodeId.value === id) selectedNodeId.value = null
+    if (recordUndo) {
+      undoHistory.record(() => restoreDeletedNode(owner, node, wasSaved))
+    }
+    return true
   } catch {
     if (uid.value === owner) writeError.value = '노드를 삭제하지 못했습니다. 다시 시도해 주세요.'
+    return false
   } finally {
     deleting.delete(id)
+  }
+}
+
+async function restoreDeletedNode(owner: string, node: Node, wasSaved: boolean) {
+  if (uid.value !== owner || nodesById.value.has(node.id)) return false
+  reparenting.value = node.id
+  try {
+    if (wasSaved) await saveNode(owner, node, {})
+    if (uid.value !== owner) return false
+    nodes.value.push(node)
+    addToParentGroup(node)
+    if (wasSaved) savedNodeIds.add(node.id)
+    return true
+  } catch {
+    if (uid.value === owner) writeError.value = '삭제한 노드를 복원하지 못했습니다. 다시 시도해 주세요.'
+    return false
+  } finally {
+    reparenting.value = null
   }
 }
 
@@ -596,7 +621,7 @@ function openParent() {
       <button
         type="button"
         :disabled="!undoHistory.canUndo || reparenting !== null"
-        @click="undoLastMove"
+        @click="undoLastNodeChange"
       >실행 취소</button>
       <button type="button" :disabled="!canAddTextBox" @click="addTextBox">텍스트 추가</button>
     </div>
