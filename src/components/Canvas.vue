@@ -287,7 +287,7 @@ function removeFromParentGroup(node: Node) {
   if (!siblings.length) nodesByParent.value.delete(parentId)
 }
 
-function findDropTarget(draggedNodeId: string, { clientX, clientY }: PointerEvent) {
+function findDropTarget(draggedNodeId: string | null, { clientX, clientY }: PointerEvent) {
   for (const element of document.elementsFromPoint(clientX, clientY)) {
     const card = element.closest<HTMLElement>('[data-node-id]')
     const targetId = card?.dataset.nodeId
@@ -305,6 +305,22 @@ function findDropTarget(draggedNodeId: string, { clientX, clientY }: PointerEven
 function moveNode(node: Node, x: number, y: number, event: PointerEvent) {
   node.moveTo(x, y)
   dropTargetId.value = findDropTarget(node.id, event)
+}
+
+function trackTextBoxDrop(event: PointerEvent) {
+  dropTargetId.value = findDropTarget(null, event)
+}
+
+function finishTextBoxMove(textBox: TextBox, event: PointerEvent) {
+  dropTargetId.value = null
+  if (event.type !== 'pointerup') return
+  const targetId = findDropTarget(null, event)
+  if (targetId === null) return
+  const target = nodesById.value.get(targetId)
+  if (!target || target.getParentId() !== textBox.parentId) return
+
+  textBox.parentId = target.id
+  textBox.moveTo(-textBox.width / 2, -textBox.height / 2)
 }
 
 async function finishNodeMove(node: Node, event: PointerEvent, origin: { x: number; y: number }) {
@@ -557,6 +573,8 @@ function openParent() {
         :key="textBox.id"
         :text-box="textBox"
         :zoom="zoom"
+        @move="trackTextBoxDrop"
+        @move-end="finishTextBoxMove(textBox, $event)"
       />
     </div>
   </main>

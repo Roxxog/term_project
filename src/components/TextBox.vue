@@ -3,6 +3,7 @@ import { nextTick, ref, watch } from 'vue'
 import type { TextBox } from '../models/TextBox'
 
 const props = defineProps<{ textBox: TextBox; zoom: number }>()
+const emit = defineEmits<{ move: [event: PointerEvent]; moveEnd: [event: PointerEvent] }>()
 const input = ref<HTMLTextAreaElement | null>(null)
 const isEditing = ref(false)
 const isDragging = ref(false)
@@ -54,11 +55,13 @@ function drag(event: PointerEvent) {
   if (!isDragging.value && Math.hypot(dx, dy) < 4) return
   isDragging.value = true
   props.textBox.moveTo(dragStart.x + dx / props.zoom, dragStart.y + dy / props.zoom)
+  emit('move', event)
 }
 
 function stopDrag(event: PointerEvent) {
   if (!dragStart || dragStart.pointerId !== event.pointerId) return
   dragStart = undefined
+  if (isDragging.value) emit('moveEnd', event)
   isDragging.value = false
 }
 

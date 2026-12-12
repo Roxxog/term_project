@@ -59,6 +59,44 @@ it('creates editable text boxes in the current canvas and restores them on retur
   }
 })
 
+it('drops a text box into a node and shows it only inside that node', async () => {
+  const route = useRoute()
+  const wrapper = mount(HomeView)
+  const originalHitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint')
+  const elementsFromPoint = vi.fn()
+  Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: elementsFromPoint })
+
+  try {
+    await flushPromises()
+    await wrapper.get('.workspace-tools button:last-child').trigger('click')
+    const textBox = wrapper.get<HTMLElement>('.canvas-text-box')
+    const editor = textBox.get('textarea')
+    const target = wrapper.get('[data-node-id="parent"]')
+    await editor.trigger('dblclick')
+    await editor.setValue('노드에 넣을 메모')
+    await editor.trigger('blur')
+    Object.defineProperty(textBox.element, 'setPointerCapture', { value: vi.fn() })
+    vi.spyOn(target.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 0, 80, 80))
+    elementsFromPoint.mockReturnValue([textBox.element, target.element])
+
+    await textBox.trigger('pointerdown', { button: 0, pointerId: 1, clientX: 10, clientY: 20 })
+    await textBox.trigger('pointermove', { pointerId: 1, clientX: 120, clientY: 20 })
+    expect(wrapper.get('[data-drop-target]').element).toBe(target.element)
+    await textBox.trigger('pointerup', { pointerId: 1, clientX: 120, clientY: 20 })
+    expect(wrapper.find('.canvas-text-box').exists()).toBe(false)
+    expect(wrapper.find('[data-drop-target]').exists()).toBe(false)
+
+    Object.assign(route, { name: 'node-detail', params: { nodeId: 'parent' } })
+    await flushPromises()
+    expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('노드에 넣을 메모')
+  } finally {
+    wrapper.unmount()
+    Object.assign(route, { name: 'home', params: {} })
+    if (originalHitTest) Object.defineProperty(document, 'elementsFromPoint', originalHitTest)
+    else Reflect.deleteProperty(document, 'elementsFromPoint')
+  }
+})
+
 it('resizes in canvas coordinates and keeps the full text visible', async () => {
   const textBox = reactive(new TextBox('text'))
   const wrapper = mount(TextBoxView, { props: { textBox, zoom: 2 } })
