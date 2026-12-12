@@ -104,7 +104,7 @@ it('creates and saves a node under the currently open parent', async () => {
   }
 })
 
-it('moves directly connected nodes together and leaves the drop target in place', async () => {
+it('moves connected nodes together and undoes the whole move from another canvas', async () => {
   const route = useRoute()
   vi.mocked(loadConnections).mockResolvedValueOnce([{ from: 'c', to: 'a' }, { from: 'a', to: 'b' }])
   const wrapper = mount(HomeView)
@@ -161,6 +161,22 @@ it('moves directly connected nodes together and leaves the drop target in place'
     expect(wrapper.find('[data-node-id="a"]').exists()).toBe(true)
     expect(wrapper.find('[data-node-id="c"]').exists()).toBe(true)
     expect(wrapper.find('[aria-label="c ↔ a 연결선"]').exists()).toBe(true)
+
+    const undo = wrapper.findAll<HTMLButtonElement>('.workspace-tools button')
+      .find((button) => button.text() === '실행 취소')
+    expect(undo?.element.disabled).toBe(false)
+    await undo!.trigger('click')
+    await flushPromises()
+    expect(moveNodesBetweenGroups).toHaveBeenLastCalledWith('owner', [
+      { id: 'a', x: 200, y: 10 }, { id: 'c', x: 200, y: 100 },
+    ], 'b', 'b', null)
+    expect(undo?.element.disabled).toBe(true)
+    expect(wrapper.find('[data-node-id="a"]').exists()).toBe(false)
+
+    Object.assign(route, { name: 'home', params: {} })
+    await flushPromises()
+    expect(wrapper.get<HTMLElement>('[data-node-id="a"]').element.style.left).toBe('200px')
+    expect(wrapper.find('[aria-label="c ↔ a 연결선"]').exists()).toBe(true)
   } finally {
     wrapper.unmount()
     Object.assign(route, { name: 'home', params: {} })
@@ -209,6 +225,7 @@ it('moves directly connected nodes one level out and saves their relative positi
     expect(wrapper.get<HTMLElement>('[data-node-id="peer"]').element.style.left).toBe('260px')
     await moved.trigger('keydown', { key: 'Enter' })
     expect(moved.text()).not.toContain('상위로 이동')
+
   } finally {
     wrapper.unmount()
     Object.assign(route, { name: 'home', params: {} })
