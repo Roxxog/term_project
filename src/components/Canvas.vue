@@ -371,9 +371,8 @@ function finishTextBoxMove(textBox: TextBox, event: PointerEvent) {
   const targetId = event.type === 'pointerup' ? findDropTarget(null, event) : null
   const target = targetId === null ? undefined : nodesById.value.get(targetId)
   if (target && target.getParentId() === textBox.parentId) {
-    textBox.parentId = target.id
     const { x, y } = getPlacement(textBox, target, placeAtCenter)
-    textBox.moveTo(x, y)
+    textBox.reparent(target.id, x, y)
   }
   void persistTextBox(textBox)
 }
@@ -383,9 +382,8 @@ function moveTextBoxUp(textBox: TextBox) {
   const parent = nodesById.value.get(textBox.parentId)
   if (!parent) return
 
-  textBox.parentId = parent.getParentId()
   const { x, y } = getPlacement(textBox, parent, placeBesideParent)
-  textBox.moveTo(x, y)
+  textBox.reparent(parent.getParentId(), x, y)
   void persistTextBox(textBox)
 }
 
@@ -452,8 +450,7 @@ async function reparentNodes(
 
     for (const { node, x, y } of moves) {
       removeFromParentGroup(node)
-      node.parentId = parentId
-      node.moveTo(x, y)
+      node.reparent(parentId, x, y)
       addToParentGroup(node)
       if (selectedNodeId.value === node.id) selectedNodeId.value = null
     }
