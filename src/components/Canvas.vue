@@ -8,7 +8,7 @@ import { loadConnections, removeConnection, saveConnection, updateConnectionDesc
 import { currentUser } from '../auth'
 import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
 import { groupNodesByParent } from '../models/groupNodesByParent'
-import { createNode, loadNodes, moveNodeToParent, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
+import { createNode, loadNodes, moveNodeBetweenGroups, removeNode, saveNode, updateNode, type NodeChanges, type NodeDestination } from '../models/nodeRepository'
 
 defineOptions({ name: 'WorkspaceCanvas' })
 
@@ -297,18 +297,29 @@ async function finishNodeMove(node: Node, event: PointerEvent, origin: { x: numb
   dropTargetId.value = null
   const targetId = event.type === 'pointerup' ? findDropTarget(node.id, event) : null
   const target = targetId ? nodesById.value.get(targetId) : undefined
-  const owner = uid.value
-  const previousParentId = node.getParentId()
-  if (!target || target.getParentId() !== previousParentId) {
+  if (!target || target.getParentId() !== node.getParentId()) {
     await persistNode(node, { x: node.x, y: node.y })
     return
   }
-  if (!owner || reparenting.value || deleting.has(node.id)) return
-
-  reparenting.value = node.id
   node.moveTo(origin.x, origin.y)
+  await reparentNode(node, target, { parentId: target.id, x: 0, y: 0 })
+}
+
+function moveNodeUp(node: Node) {
+  const parentId = node.getParentId()
+  const parent = parentId === null ? undefined : nodesById.value.get(parentId)
+  if (!parent) return
+  void reparentNode(node, parent, { parentId: parent.getParentId(), x: parent.x + 160, y: parent.y })
+}
+
+async function reparentNode(node: Node, anchor: Node, destination: NodeDestination) {
+  const owner = uid.value
+  if (!owner || reparenting.value || deleting.has(node.id) || deleting.has(anchor.id)) return
+
+  const previousParentId = node.getParentId()
+  reparenting.value = node.id
   try {
-    for (const endpoint of [node, target]) {
+    for (const endpoint of [node, anchor]) {
       if (uid.value !== owner) return
       if (!savedNodeIds.has(endpoint.id)) {
         if (endpoint.isEditingTitle) endpoint.confirmTitle()
@@ -316,12 +327,12 @@ async function finishNodeMove(node: Node, event: PointerEvent, origin: { x: numb
       }
     }
     if (uid.value !== owner || nodesById.value.get(node.id) !== node) return
-    await moveNodeToParent(owner, node.id, target.id, previousParentId)
+    await moveNodeBetweenGroups(owner, node.id, anchor.id, previousParentId, destination)
     if (uid.value !== owner || nodesById.value.get(node.id) !== node) return
 
     removeFromParentGroup(node)
-    node.parentId = target.id
-    node.moveTo(0, 0)
+    node.parentId = destination.parentId
+    node.moveTo(destination.x, destination.y)
     addToParentGroup(node)
     if (selectedNodeId.value === node.id) selectedNodeId.value = null
   } catch {
@@ -496,6 +507,7 @@ function openParent() {
         @start-connection="startConnection(node, $event)"
         @connect="connectNode(node)"
         @open="openNode(node)"
+        @move-up="moveNodeUp(node)"
         @delete="deleteNode(node.id)"
         @update:draft-title="node.draftTitle = $event"
         @edit-title="node.startTitleEditing()"

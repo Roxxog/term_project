@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { useRoute, useRouter } from 'vue-router'
 import { Node } from '../models/Node'
 import * as grouping from '../models/groupNodesByParent'
-import { createNode, moveNodeToParent, saveNode, updateNode } from '../models/nodeRepository'
+import { createNode, moveNodeBetweenGroups, saveNode, updateNode } from '../models/nodeRepository'
 import HomeView from '../views/HomeView.vue'
 import { currentUser } from '../auth'
 import { loadConnections, saveConnection, updateConnectionDescription, removeConnection } from '../models/nodeConnectionRepository'
@@ -29,7 +29,7 @@ vi.mock('../models/nodeRepository', () => ({
     return node
   }),
   createNode: vi.fn(),
-  moveNodeToParent: vi.fn(async () => {}),
+  moveNodeBetweenGroups: vi.fn(async () => {}),
   removeNode: vi.fn(),
   saveNode: vi.fn(),
   updateNode: vi.fn(),
@@ -132,7 +132,7 @@ it('saves position on a blank drop and moves a node into the top target on a nod
     elementsFromPoint.mockReturnValue([source.element, target.element])
     await source.trigger('pointermove', { pointerId: 1, clientX: 120, clientY: 20 })
     expect(wrapper.get('[data-drop-target]').element).toBe(target.element)
-    vi.mocked(moveNodeToParent).mockRejectedValueOnce(new Error('Could not save move'))
+    vi.mocked(moveNodeBetweenGroups).mockRejectedValueOnce(new Error('Could not save move'))
     await source.trigger('pointerup', { pointerId: 1, clientX: 120, clientY: 20 })
     await flushPromises()
     expect(source.element.style.left).toBe('200px')
@@ -143,7 +143,9 @@ it('saves position on a blank drop and moves a node into the top target on a nod
     await source.trigger('pointerup', { pointerId: 1, clientX: 120, clientY: 20 })
     await flushPromises()
     expect(wrapper.find('[data-drop-target]').exists()).toBe(false)
-    expect(moveNodeToParent).toHaveBeenLastCalledWith('owner', 'a', 'b', null)
+    expect(moveNodeBetweenGroups).toHaveBeenLastCalledWith('owner', 'a', 'b', null, {
+      parentId: 'b', x: 0, y: 0,
+    })
     expect(wrapper.find('[data-node-id="a"]').exists()).toBe(false)
 
     Object.assign(route, { name: 'node-detail', params: { nodeId: 'b' } })
@@ -154,6 +156,48 @@ it('saves position on a blank drop and moves a node into the top target on a nod
     Object.assign(route, { name: 'home', params: {} })
     if (originalHitTest) Object.defineProperty(document, 'elementsFromPoint', originalHitTest)
     else Reflect.deleteProperty(document, 'elementsFromPoint')
+  }
+})
+
+it('moves a node one level out and saves its coordinates beside its former parent', async () => {
+  const route = useRoute()
+  Object.assign(route, { name: 'node-detail', params: { nodeId: 'child' } })
+  const wrapper = mount(HomeView)
+
+  async function moveGrandchildUp() {
+    const node = wrapper.get('[data-node-id="grandchild"]')
+    await node.trigger('keydown', { key: 'Enter' })
+    const moveUpButton = node.findAll('button').find((button) => button.text() === '상위로 이동')
+    expect(moveUpButton).toBeDefined()
+    await moveUpButton!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-node-id="grandchild"]').exists()).toBe(false)
+  }
+
+  try {
+    await flushPromises()
+    await moveGrandchildUp()
+    expect(moveNodeBetweenGroups).toHaveBeenLastCalledWith('owner', 'grandchild', 'child', 'child', {
+      parentId: 'a', x: 460, y: 0,
+    })
+
+    Object.assign(route, { name: 'node-detail', params: { nodeId: 'a' } })
+    await flushPromises()
+    expect(wrapper.get<HTMLElement>('[data-node-id="grandchild"]').element.style.left).toBe('460px')
+    await moveGrandchildUp()
+    expect(moveNodeBetweenGroups).toHaveBeenLastCalledWith('owner', 'grandchild', 'a', 'a', {
+      parentId: null, x: 160, y: 0,
+    })
+
+    Object.assign(route, { name: 'home', params: {} })
+    await flushPromises()
+    const moved = wrapper.get<HTMLElement>('[data-node-id="grandchild"]')
+    expect(moved.element.style.left).toBe('160px')
+    await moved.trigger('keydown', { key: 'Enter' })
+    expect(moved.text()).not.toContain('상위로 이동')
+  } finally {
+    wrapper.unmount()
+    Object.assign(route, { name: 'home', params: {} })
   }
 })
 

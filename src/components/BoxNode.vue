@@ -23,6 +23,7 @@ const emit = defineEmits<{
   startConnection: [event: MouseEvent]
   connect: []
   open: []
+  moveUp: []
   delete: []
 }>()
 
@@ -173,6 +174,15 @@ function stopDrag(event: PointerEvent) {
         제목 변경
       </button>
       <button class="workspace-action" type="button" @click="emit('startConnection', $event)">연결</button>
+      <button
+        v-if="node.parentId !== null"
+        class="workspace-action"
+        type="button"
+        :disabled="moveDisabled"
+        @click="emit('moveUp')"
+      >
+        상위로 이동
+      </button>
       <button class="workspace-action" type="button" aria-label="노드 삭제" @click="emit('delete')">삭제</button>
     </div>
   </div>

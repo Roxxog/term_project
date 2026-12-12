@@ -56,18 +56,32 @@ export function updateNode(uid: string, id: string, changes: NodeChanges) {
   return updateDoc(doc(nodeCollection(uid), id), changes)
 }
 
-export async function moveNodeToParent(uid: string, nodeId: string, parentId: string, previousParentId: string | null) {
+export type NodeDestination = Pick<Node, 'parentId' | 'x' | 'y'>
+
+export async function moveNodeBetweenGroups(
+  uid: string,
+  nodeId: string,
+  anchorId: string,
+  previousParentId: string | null,
+  destination: NodeDestination,
+) {
   const nodes = nodeCollection(uid)
   const node = doc(nodes, nodeId)
-  const parent = doc(nodes, parentId)
+  const anchor = doc(nodes, anchorId)
 
   await runTransaction(db, async (transaction) => {
-    const [source, target] = await Promise.all([transaction.get(node), transaction.get(parent)])
-    if (nodeId === parentId || !source.exists() || !target.exists() ||
-      (source.data().parentId ?? null) !== previousParentId ||
-      (target.data().parentId ?? null) !== previousParentId) {
-      throw new Error('Nodes are no longer in the same group')
+    const [source, target] = await Promise.all([transaction.get(node), transaction.get(anchor)])
+    if (!source.exists() || !target.exists() || nodeId === anchorId || nodeId === destination.parentId ||
+      (source.data().parentId ?? null) !== previousParentId) {
+      throw new Error('Source node no longer belongs to its original group')
     }
-    transaction.update(node, { parentId, x: 0, y: 0 })
+
+    const targetParentId = target.data().parentId ?? null
+    const expectedParentId = anchorId === previousParentId ? targetParentId : anchorId
+    if (destination.parentId !== expectedParentId ||
+      (anchorId !== previousParentId && targetParentId !== previousParentId)) {
+      throw new Error('Destination is no longer one level away')
+    }
+    transaction.update(node, destination)
   })
 }
