@@ -5,16 +5,17 @@ import BoxNode from './BoxNode.vue'
 import TextBoxView from './TextBox.vue'
 import NodeConnectionsLayer from './NodeConnectionsLayer.vue'
 import { useNodeConnections } from '../composables/useNodeConnections'
-import { loadConnections, removeConnection, saveConnection, updateConnectionDescription, type NodeConnection } from '../models/nodeConnectionRepository'
+import { removeConnection, saveConnection, updateConnectionDescription, type NodeConnection } from '../models/nodeConnectionRepository'
 import { currentUser } from '../auth'
 import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
 import type { TextBox } from '../models/TextBox'
 import { DeleteNodeCommand } from '../models/DeleteNodeCommand'
 import { UndoHistory } from '../models/UndoHistory'
-import { createTextBox, loadTextBoxes, saveTextBox } from '../models/textBoxRepository'
+import { createTextBox, saveTextBox } from '../models/textBoxRepository'
 import { groupNodesByParent } from '../models/groupNodesByParent'
 import { getPlacement, placeAtCenter, placeBesideParent } from '../models/placementStrategy'
-import { createNode, loadNodes, moveNodesBetweenGroups, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
+import { createNode, moveNodesBetweenGroups, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
+import { loadWorkspace } from '../models/workspaceFacade'
 
 defineOptions({ name: 'WorkspaceCanvas' })
 
@@ -157,7 +158,9 @@ watch(uid, async (owner, _previous, onCleanup) => {
   loading.value = !!owner
   if (!owner) return
 
-  void loadTextBoxes(owner).then((savedTextBoxes) => {
+  const workspace = loadWorkspace(owner)
+
+  void workspace.textBoxes.then((savedTextBoxes) => {
     if (active) textBoxes.value = savedTextBoxes
   }).catch(() => {
     if (active) textBoxesLoadFailed.value = true
@@ -166,7 +169,7 @@ watch(uid, async (owner, _previous, onCleanup) => {
   })
 
   try {
-    const [savedNodes, savedConnections] = await Promise.all([loadNodes(owner), loadConnections(owner)])
+    const [savedNodes, savedConnections] = await workspace.nodesAndConnections
     if (active) {
       for (const node of savedNodes) savedNodeIds.add(node.id)
       nodes.value = savedNodes
