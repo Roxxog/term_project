@@ -156,6 +156,10 @@ it('resizes in canvas coordinates and keeps the full text visible', async () => 
 
   try {
     await handle.trigger('pointerdown', { button: 0, pointerId: 1, clientX: 20, clientY: 20 })
+    await textarea.trigger('dblclick')
+    expect(textarea.element.readOnly).toBe(true)
+    await handle.trigger('pointermove', { pointerId: 2, clientX: 120, clientY: 120 })
+    expect(wrapper.element.style.width).toBe('192px')
     await handle.trigger('pointermove', { pointerId: 1, clientX: 60, clientY: 60 })
     await handle.trigger('pointerup', { pointerId: 1 })
     expect(wrapper.element.style.width).toBe('212px')
