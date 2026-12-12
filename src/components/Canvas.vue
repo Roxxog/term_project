@@ -8,7 +8,7 @@ import { loadConnections, removeConnection, saveConnection, updateConnectionDesc
 import { currentUser } from '../auth'
 import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
 import { groupNodesByParent } from '../models/groupNodesByParent'
-import { createNode, loadNodes, moveNodeBetweenGroups, removeNode, saveNode, updateNode, type NodeChanges, type NodeDestination } from '../models/nodeRepository'
+import { createNode, loadNodes, moveNodesBetweenGroups, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
 
 defineOptions({ name: 'WorkspaceCanvas' })
 
@@ -302,41 +302,61 @@ async function finishNodeMove(node: Node, event: PointerEvent, origin: { x: numb
     return
   }
   node.moveTo(origin.x, origin.y)
-  await reparentNode(node, target, { parentId: target.id, x: 0, y: 0 })
+  await moveNodesWithConnections(node, target, { parentId: target.id, x: 0, y: 0 })
 }
 
 function moveNodeUp(node: Node) {
   const parentId = node.getParentId()
   const parent = parentId === null ? undefined : nodesById.value.get(parentId)
   if (!parent) return
-  void reparentNode(node, parent, { parentId: parent.getParentId(), x: parent.x + 160, y: parent.y })
+  void moveNodesWithConnections(node, parent, { parentId: parent.getParentId(), x: parent.x + 160, y: parent.y })
 }
 
-async function reparentNode(node: Node, anchor: Node, destination: NodeDestination) {
-  const owner = uid.value
-  if (!owner || reparenting.value || deleting.has(node.id) || deleting.has(anchor.id)) return
+function moveNodesWithConnections(node: Node, anchor: Node, destination: Pick<Node, 'parentId' | 'x' | 'y'>) {
+  const { parentId, x, y } = destination
+  const moves = [{ node, x, y }]
+  for (const id of nodeConnections.connectedNodeIds(node.id)) {
+    const connected = nodesById.value.get(id)
+    if (connected && connected.id !== anchor.id && connected.getParentId() === node.getParentId()) {
+      moves.push({ node: connected, x: x + connected.x - node.x, y: y + connected.y - node.y })
+    }
+  }
+  return reparentNodes(moves, anchor, parentId)
+}
 
-  const previousParentId = node.getParentId()
-  reparenting.value = node.id
+async function reparentNodes(moves: { node: Node; x: number; y: number }[], anchor: Node, parentId: string | null) {
+  const owner = uid.value
+  const first = moves[0]?.node
+  const endpoints = [anchor, ...moves.map(({ node }) => node)]
+  if (!owner || !first || reparenting.value || connectionWrite.value ||
+    endpoints.some(({ id }) => deleting.has(id))) return
+
+  const previousParentId = first.getParentId()
+  const isCurrent = () => uid.value === owner &&
+    endpoints.every((endpoint) => nodesById.value.get(endpoint.id) === endpoint)
+  reparenting.value = first.id
   try {
-    for (const endpoint of [node, anchor]) {
-      if (uid.value !== owner) return
+    for (const endpoint of endpoints) {
+      if (uid.value !== owner || nodesById.value.get(endpoint.id) !== endpoint) return
       if (!savedNodeIds.has(endpoint.id)) {
         if (endpoint.isEditingTitle) endpoint.confirmTitle()
         if (!await persistNode(endpoint, {})) return
       }
     }
-    if (uid.value !== owner || nodesById.value.get(node.id) !== node) return
-    await moveNodeBetweenGroups(owner, node.id, anchor.id, previousParentId, destination)
-    if (uid.value !== owner || nodesById.value.get(node.id) !== node) return
+    if (!isCurrent()) return
+    const placements = moves.map(({ node, x, y }) => ({ id: node.id, x, y }))
+    await moveNodesBetweenGroups(owner, placements, anchor.id, previousParentId, parentId)
+    if (!isCurrent()) return
 
-    removeFromParentGroup(node)
-    node.parentId = destination.parentId
-    node.moveTo(destination.x, destination.y)
-    addToParentGroup(node)
-    if (selectedNodeId.value === node.id) selectedNodeId.value = null
+    for (const { node, x, y } of moves) {
+      removeFromParentGroup(node)
+      node.parentId = parentId
+      node.moveTo(x, y)
+      addToParentGroup(node)
+      if (selectedNodeId.value === node.id) selectedNodeId.value = null
+    }
   } catch {
-    if (uid.value === owner && nodesById.value.get(node.id) === node) {
+    if (isCurrent()) {
       writeError.value = '노드를 이동하지 못했습니다. 다시 시도해 주세요.'
     }
   } finally {

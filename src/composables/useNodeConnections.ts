@@ -24,6 +24,15 @@ export function useNodeConnections() {
     return { from: source, to: targetId }
   }
 
+  function connectedNodeIds(nodeId: string) {
+    const ids = new Set<string>()
+    for (const { from, to } of connections.value) {
+      if (from === nodeId) ids.add(to)
+      if (to === nodeId) ids.add(from)
+    }
+    return ids
+  }
+
   function removeNode(nodeId: string) {
     connections.value = connections.value.filter(({ from, to }) => from !== nodeId && to !== nodeId)
     if (sourceId.value === nodeId) cancel()
@@ -51,6 +60,7 @@ export function useNodeConnections() {
     start: (nodeId: string) => { sourceId.value = nodeId },
     canConnect,
     prepareConnection,
+    connectedNodeIds,
     cancel,
     removeNode,
     reset,

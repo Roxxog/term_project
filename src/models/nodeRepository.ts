@@ -56,32 +56,40 @@ export function updateNode(uid: string, id: string, changes: NodeChanges) {
   return updateDoc(doc(nodeCollection(uid), id), changes)
 }
 
-export type NodeDestination = Pick<Node, 'parentId' | 'x' | 'y'>
+type NodePlacement = Pick<Node, 'id' | 'x' | 'y'>
 
-export async function moveNodeBetweenGroups(
+export async function moveNodesBetweenGroups(
   uid: string,
-  nodeId: string,
+  placements: readonly NodePlacement[],
   anchorId: string,
   previousParentId: string | null,
-  destination: NodeDestination,
+  parentId: string | null,
 ) {
   const nodes = nodeCollection(uid)
-  const node = doc(nodes, nodeId)
   const anchor = doc(nodes, anchorId)
+  const sources = placements.map(({ id }) => doc(nodes, id))
 
   await runTransaction(db, async (transaction) => {
-    const [source, target] = await Promise.all([transaction.get(node), transaction.get(anchor)])
-    if (!source.exists() || !target.exists() || nodeId === anchorId || nodeId === destination.parentId ||
-      (source.data().parentId ?? null) !== previousParentId) {
-      throw new Error('Source node no longer belongs to its original group')
+    const [target, ...currentNodes] = await Promise.all(
+      [anchor, ...sources].map((reference) => transaction.get(reference)),
+    )
+    if (!target?.exists()) throw new Error('Destination node no longer exists')
+    for (const source of currentNodes) {
+      if (!source.exists() || source.id === anchorId || source.id === parentId ||
+        (source.data().parentId ?? null) !== previousParentId) {
+        throw new Error('Source node no longer belongs to its original group')
+      }
     }
 
     const targetParentId = target.data().parentId ?? null
     const expectedParentId = anchorId === previousParentId ? targetParentId : anchorId
-    if (destination.parentId !== expectedParentId ||
+    if (parentId !== expectedParentId ||
       (anchorId !== previousParentId && targetParentId !== previousParentId)) {
       throw new Error('Destination is no longer one level away')
     }
-    transaction.update(node, destination)
+
+    for (const { id, x, y } of placements) {
+      transaction.update(doc(nodes, id), { parentId, x, y })
+    }
   })
 }

@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { useRoute, useRouter } from 'vue-router'
 import { Node } from '../models/Node'
 import * as grouping from '../models/groupNodesByParent'
-import { createNode, moveNodeBetweenGroups, saveNode, updateNode } from '../models/nodeRepository'
+import { createNode, moveNodesBetweenGroups, saveNode, updateNode } from '../models/nodeRepository'
 import HomeView from '../views/HomeView.vue'
 import { currentUser } from '../auth'
 import { loadConnections, saveConnection, updateConnectionDescription, removeConnection } from '../models/nodeConnectionRepository'
@@ -21,6 +21,7 @@ vi.mock('vue-router', async () => {
 vi.mock('../models/nodeRepository', () => ({
   loadNodes: async () => [
     new Node('a'), new Node('b'), new Node('c'), new Node('child', 'a'), new Node('grandchild', 'child'),
+    new Node('peer', 'child'),
   ].map((node, index) => {
     const id = node.id
     node.draftTitle = id
@@ -29,7 +30,7 @@ vi.mock('../models/nodeRepository', () => ({
     return node
   }),
   createNode: vi.fn(),
-  moveNodeBetweenGroups: vi.fn(async () => {}),
+  moveNodesBetweenGroups: vi.fn(async () => {}),
   removeNode: vi.fn(),
   saveNode: vi.fn(),
   updateNode: vi.fn(),
@@ -100,8 +101,9 @@ it('creates and saves a node under the currently open parent', async () => {
   }
 })
 
-it('saves position on a blank drop and moves a node into the top target on a node drop', async () => {
+it('moves directly connected nodes together and leaves the drop target in place', async () => {
   const route = useRoute()
+  vi.mocked(loadConnections).mockResolvedValueOnce([{ from: 'c', to: 'a' }, { from: 'a', to: 'b' }])
   const wrapper = mount(HomeView)
   const originalHitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint')
   const elementsFromPoint = vi.fn()
@@ -132,10 +134,11 @@ it('saves position on a blank drop and moves a node into the top target on a nod
     elementsFromPoint.mockReturnValue([source.element, target.element])
     await source.trigger('pointermove', { pointerId: 1, clientX: 120, clientY: 20 })
     expect(wrapper.get('[data-drop-target]').element).toBe(target.element)
-    vi.mocked(moveNodeBetweenGroups).mockRejectedValueOnce(new Error('Could not save move'))
+    vi.mocked(moveNodesBetweenGroups).mockRejectedValueOnce(new Error('Could not save move'))
     await source.trigger('pointerup', { pointerId: 1, clientX: 120, clientY: 20 })
     await flushPromises()
     expect(source.element.style.left).toBe('200px')
+    expect(wrapper.find('[data-node-id="c"]').exists()).toBe(true)
     expect(wrapper.get('[role="alert"]').text()).toContain('노드를 이동하지 못했습니다')
 
     await source.trigger('pointerdown', { button: 0, pointerId: 1, clientX: 200, clientY: 20 })
@@ -143,14 +146,18 @@ it('saves position on a blank drop and moves a node into the top target on a nod
     await source.trigger('pointerup', { pointerId: 1, clientX: 120, clientY: 20 })
     await flushPromises()
     expect(wrapper.find('[data-drop-target]').exists()).toBe(false)
-    expect(moveNodeBetweenGroups).toHaveBeenLastCalledWith('owner', 'a', 'b', null, {
-      parentId: 'b', x: 0, y: 0,
-    })
+    expect(moveNodesBetweenGroups).toHaveBeenLastCalledWith('owner', [
+      { id: 'a', x: 0, y: 0 }, { id: 'c', x: 0, y: 90 },
+    ], 'b', null, 'b')
     expect(wrapper.find('[data-node-id="a"]').exists()).toBe(false)
+    expect(wrapper.find('[data-node-id="c"]').exists()).toBe(false)
+    expect(wrapper.find('[data-node-id="b"]').exists()).toBe(true)
 
     Object.assign(route, { name: 'node-detail', params: { nodeId: 'b' } })
     await flushPromises()
     expect(wrapper.find('[data-node-id="a"]').exists()).toBe(true)
+    expect(wrapper.find('[data-node-id="c"]').exists()).toBe(true)
+    expect(wrapper.find('[aria-label="c ↔ a 연결선"]').exists()).toBe(true)
   } finally {
     wrapper.unmount()
     Object.assign(route, { name: 'home', params: {} })
@@ -159,9 +166,10 @@ it('saves position on a blank drop and moves a node into the top target on a nod
   }
 })
 
-it('moves a node one level out and saves its coordinates beside its former parent', async () => {
+it('moves directly connected nodes one level out and saves their relative positions', async () => {
   const route = useRoute()
   Object.assign(route, { name: 'node-detail', params: { nodeId: 'child' } })
+  vi.mocked(loadConnections).mockResolvedValueOnce([{ from: 'grandchild', to: 'peer' }])
   const wrapper = mount(HomeView)
 
   async function moveGrandchildUp() {
@@ -172,27 +180,30 @@ it('moves a node one level out and saves its coordinates beside its former paren
     await moveUpButton!.trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-node-id="grandchild"]').exists()).toBe(false)
+    expect(wrapper.find('[data-node-id="peer"]').exists()).toBe(false)
   }
 
   try {
     await flushPromises()
     await moveGrandchildUp()
-    expect(moveNodeBetweenGroups).toHaveBeenLastCalledWith('owner', 'grandchild', 'child', 'child', {
-      parentId: 'a', x: 460, y: 0,
-    })
+    expect(moveNodesBetweenGroups).toHaveBeenLastCalledWith(
+      'owner', [{ id: 'grandchild', x: 460, y: 0 }, { id: 'peer', x: 560, y: 0 }], 'child', 'child', 'a',
+    )
 
     Object.assign(route, { name: 'node-detail', params: { nodeId: 'a' } })
     await flushPromises()
     expect(wrapper.get<HTMLElement>('[data-node-id="grandchild"]').element.style.left).toBe('460px')
+    expect(wrapper.find('[aria-label="grandchild ↔ peer 연결선"]').exists()).toBe(true)
     await moveGrandchildUp()
-    expect(moveNodeBetweenGroups).toHaveBeenLastCalledWith('owner', 'grandchild', 'a', 'a', {
-      parentId: null, x: 160, y: 0,
-    })
+    expect(moveNodesBetweenGroups).toHaveBeenLastCalledWith(
+      'owner', [{ id: 'grandchild', x: 160, y: 0 }, { id: 'peer', x: 260, y: 0 }], 'a', 'a', null,
+    )
 
     Object.assign(route, { name: 'home', params: {} })
     await flushPromises()
     const moved = wrapper.get<HTMLElement>('[data-node-id="grandchild"]')
     expect(moved.element.style.left).toBe('160px')
+    expect(wrapper.get<HTMLElement>('[data-node-id="peer"]').element.style.left).toBe('260px')
     await moved.trigger('keydown', { key: 'Enter' })
     expect(moved.text()).not.toContain('상위로 이동')
   } finally {
