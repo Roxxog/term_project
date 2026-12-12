@@ -1,6 +1,9 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
+import { useRoute, useRouter } from 'vue-router'
 import { Node } from '../models/Node'
+import * as grouping from '../models/groupNodesByParent'
+import { createNode, moveNodesBetweenGroups, saveNode, updateNode } from '../models/nodeRepository'
 import HomeView from '../views/HomeView.vue'
 import { currentUser } from '../auth'
 import { loadConnections, saveConnection, updateConnectionDescription, removeConnection } from '../models/nodeConnectionRepository'
@@ -9,19 +12,25 @@ vi.mock('../auth', async () => {
   const { ref } = await import('vue')
   return { currentUser: ref({ uid: 'owner' }) }
 })
-vi.mock('vue-router', () => ({
-  useRoute: () => ({ name: 'home', params: {} }),
-  useRouter: () => ({ push: vi.fn() }),
-}))
+vi.mock('vue-router', async () => {
+  const { reactive } = await import('vue')
+  const route = reactive({ name: 'home', params: {} })
+  const push = vi.fn()
+  return { useRoute: () => route, useRouter: () => ({ push }) }
+})
 vi.mock('../models/nodeRepository', () => ({
-  loadNodes: async () => ['a', 'b', 'c'].map((id, index) => {
-    const node = new Node(id)
+  loadNodes: async () => [
+    new Node('a'), new Node('b'), new Node('c'), new Node('child', 'a'), new Node('grandchild', 'child'),
+    new Node('peer', 'child'),
+  ].map((node, index) => {
+    const id = node.id
     node.draftTitle = id
     node.confirmTitle()
     node.moveTo(index * 100, index === 2 ? 100 : 0)
     return node
   }),
   createNode: vi.fn(),
+  moveNodesBetweenGroups: vi.fn(async () => {}),
   removeNode: vi.fn(),
   saveNode: vi.fn(),
   updateNode: vi.fn(),
@@ -32,6 +41,211 @@ vi.mock('../models/nodeConnectionRepository', () => ({
   updateConnectionDescription: vi.fn(async () => {}),
   removeConnection: vi.fn(async () => {}),
 }))
+
+it('adds and removes a node without regrouping the loaded nodes', async () => {
+  const groupNodes = vi.spyOn(grouping, 'groupNodesByParent')
+  const node = new Node('new-node')
+  node.draftTitle = 'new-node'
+  node.confirmTitle()
+  vi.mocked(createNode).mockReturnValueOnce(node)
+  const wrapper = mount(HomeView)
+
+  try {
+    await flushPromises()
+    expect(groupNodes).toHaveBeenCalledTimes(1)
+
+    await wrapper.get('.workspace-tools button:first-child').trigger('click')
+    const added = wrapper.get('[aria-label="new-node"]')
+    expect(wrapper.findAll('.box-node')).toHaveLength(4)
+    expect(groupNodes).toHaveBeenCalledTimes(1)
+
+    await added.trigger('keydown', { key: 'Enter' })
+    await wrapper.get('[aria-label="노드 삭제"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[aria-label="new-node"]').exists()).toBe(false)
+    expect(wrapper.findAll('.box-node')).toHaveLength(3)
+    expect(groupNodes).toHaveBeenCalledTimes(1)
+  } finally {
+    wrapper.unmount()
+    groupNodes.mockRestore()
+  }
+})
+
+it('creates and saves a node under the currently open parent', async () => {
+  const route = useRoute()
+  Object.assign(route, { name: 'node-detail', params: { nodeId: 'a' } })
+  vi.mocked(createNode).mockImplementationOnce((_uid, parentId) => new Node('new-child', parentId))
+  const wrapper = mount(HomeView)
+
+  try {
+    await flushPromises()
+    const addButton = wrapper.get<HTMLButtonElement>('.workspace-tools button:nth-child(2)')
+    expect(addButton.element.disabled).toBe(false)
+    await addButton.trigger('click')
+    expect(createNode).toHaveBeenLastCalledWith('owner', 'a')
+
+    await wrapper.get('.box-node input').setValue('새 하위 노드')
+    await wrapper.get('.box-node form').trigger('submit')
+    await flushPromises()
+    expect(saveNode).toHaveBeenLastCalledWith(
+      'owner', expect.objectContaining({ id: 'new-child', parentId: 'a' }), { title: '새 하위 노드' },
+    )
+    expect(wrapper.find('[aria-label="새 하위 노드"]').exists()).toBe(true)
+
+    Object.assign(route, { name: 'home', params: {} })
+    await flushPromises()
+    expect(wrapper.find('[aria-label="새 하위 노드"]').exists()).toBe(false)
+  } finally {
+    wrapper.unmount()
+    Object.assign(route, { name: 'home', params: {} })
+  }
+})
+
+it('moves directly connected nodes together and leaves the drop target in place', async () => {
+  const route = useRoute()
+  vi.mocked(loadConnections).mockResolvedValueOnce([{ from: 'c', to: 'a' }, { from: 'a', to: 'b' }])
+  const wrapper = mount(HomeView)
+  const originalHitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint')
+  const elementsFromPoint = vi.fn()
+  Object.defineProperty(document, 'elementsFromPoint', { configurable: true, value: elementsFromPoint })
+
+  try {
+    await flushPromises()
+    const source = wrapper.get<HTMLElement>('[data-node-id="a"]')
+    const target = wrapper.get<HTMLElement>('[data-node-id="b"]')
+    const lower = wrapper.get<HTMLElement>('[data-node-id="c"]')
+    Object.defineProperty(source.element, 'setPointerCapture', { value: vi.fn() })
+    vi.spyOn(target.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(90, 0, 60, 60))
+    vi.spyOn(lower.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(90, 0, 60, 60))
+    elementsFromPoint.mockReturnValue([source.element, target.get('span').element, lower.element])
+
+    await source.trigger('pointerdown', { button: 0, pointerId: 1, clientX: 0, clientY: 10 })
+    await source.trigger('pointermove', { pointerId: 1, clientX: 100, clientY: 20 })
+    expect(elementsFromPoint).toHaveBeenLastCalledWith(100, 20)
+    expect(wrapper.get('[data-drop-target]').element).toBe(target.element)
+
+    elementsFromPoint.mockReturnValue([source.element])
+    await source.trigger('pointermove', { pointerId: 1, clientX: 200, clientY: 20 })
+    expect(wrapper.find('[data-drop-target]').exists()).toBe(false)
+    await source.trigger('pointerup', { pointerId: 1, clientX: 200, clientY: 20 })
+    expect(updateNode).toHaveBeenLastCalledWith('owner', 'a', { x: 200, y: 10 })
+
+    await source.trigger('pointerdown', { button: 0, pointerId: 1, clientX: 200, clientY: 20 })
+    elementsFromPoint.mockReturnValue([source.element, target.element])
+    await source.trigger('pointermove', { pointerId: 1, clientX: 120, clientY: 20 })
+    expect(wrapper.get('[data-drop-target]').element).toBe(target.element)
+    vi.mocked(moveNodesBetweenGroups).mockRejectedValueOnce(new Error('Could not save move'))
+    await source.trigger('pointerup', { pointerId: 1, clientX: 120, clientY: 20 })
+    await flushPromises()
+    expect(source.element.style.left).toBe('200px')
+    expect(wrapper.find('[data-node-id="c"]').exists()).toBe(true)
+    expect(wrapper.get('[role="alert"]').text()).toContain('노드를 이동하지 못했습니다')
+
+    await source.trigger('pointerdown', { button: 0, pointerId: 1, clientX: 200, clientY: 20 })
+    await source.trigger('pointermove', { pointerId: 1, clientX: 120, clientY: 20 })
+    await source.trigger('pointerup', { pointerId: 1, clientX: 120, clientY: 20 })
+    await flushPromises()
+    expect(wrapper.find('[data-drop-target]').exists()).toBe(false)
+    expect(moveNodesBetweenGroups).toHaveBeenLastCalledWith('owner', [
+      { id: 'a', x: 0, y: 0 }, { id: 'c', x: 0, y: 90 },
+    ], 'b', null, 'b')
+    expect(wrapper.find('[data-node-id="a"]').exists()).toBe(false)
+    expect(wrapper.find('[data-node-id="c"]').exists()).toBe(false)
+    expect(wrapper.find('[data-node-id="b"]').exists()).toBe(true)
+
+    Object.assign(route, { name: 'node-detail', params: { nodeId: 'b' } })
+    await flushPromises()
+    expect(wrapper.find('[data-node-id="a"]').exists()).toBe(true)
+    expect(wrapper.find('[data-node-id="c"]').exists()).toBe(true)
+    expect(wrapper.find('[aria-label="c ↔ a 연결선"]').exists()).toBe(true)
+  } finally {
+    wrapper.unmount()
+    Object.assign(route, { name: 'home', params: {} })
+    if (originalHitTest) Object.defineProperty(document, 'elementsFromPoint', originalHitTest)
+    else Reflect.deleteProperty(document, 'elementsFromPoint')
+  }
+})
+
+it('moves directly connected nodes one level out and saves their relative positions', async () => {
+  const route = useRoute()
+  Object.assign(route, { name: 'node-detail', params: { nodeId: 'child' } })
+  vi.mocked(loadConnections).mockResolvedValueOnce([{ from: 'grandchild', to: 'peer' }])
+  const wrapper = mount(HomeView)
+
+  async function moveGrandchildUp() {
+    const node = wrapper.get('[data-node-id="grandchild"]')
+    await node.trigger('keydown', { key: 'Enter' })
+    const moveUpButton = node.findAll('button').find((button) => button.text() === '상위로 이동')
+    expect(moveUpButton).toBeDefined()
+    await moveUpButton!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-node-id="grandchild"]').exists()).toBe(false)
+    expect(wrapper.find('[data-node-id="peer"]').exists()).toBe(false)
+  }
+
+  try {
+    await flushPromises()
+    await moveGrandchildUp()
+    expect(moveNodesBetweenGroups).toHaveBeenLastCalledWith(
+      'owner', [{ id: 'grandchild', x: 460, y: 0 }, { id: 'peer', x: 560, y: 0 }], 'child', 'child', 'a',
+    )
+
+    Object.assign(route, { name: 'node-detail', params: { nodeId: 'a' } })
+    await flushPromises()
+    expect(wrapper.get<HTMLElement>('[data-node-id="grandchild"]').element.style.left).toBe('460px')
+    expect(wrapper.find('[aria-label="grandchild ↔ peer 연결선"]').exists()).toBe(true)
+    await moveGrandchildUp()
+    expect(moveNodesBetweenGroups).toHaveBeenLastCalledWith(
+      'owner', [{ id: 'grandchild', x: 160, y: 0 }, { id: 'peer', x: 260, y: 0 }], 'a', 'a', null,
+    )
+
+    Object.assign(route, { name: 'home', params: {} })
+    await flushPromises()
+    const moved = wrapper.get<HTMLElement>('[data-node-id="grandchild"]')
+    expect(moved.element.style.left).toBe('160px')
+    expect(wrapper.get<HTMLElement>('[data-node-id="peer"]').element.style.left).toBe('260px')
+    await moved.trigger('keydown', { key: 'Enter' })
+    expect(moved.text()).not.toContain('상위로 이동')
+  } finally {
+    wrapper.unmount()
+    Object.assign(route, { name: 'home', params: {} })
+  }
+})
+
+it('shows the parent destination and navigates up to the parent and home', async () => {
+  const route = useRoute()
+  const push = vi.mocked(useRouter().push)
+  Object.assign(route, { name: 'node-detail', params: { nodeId: 'grandchild' } })
+  const wrapper = mount(HomeView)
+  try {
+    await flushPromises()
+    const backButton = () => wrapper.get('.workspace-tools button:first-child')
+
+    expect(backButton().text()).toBe('← child')
+    await backButton().trigger('click')
+    expect(push).toHaveBeenLastCalledWith({ name: 'node-detail', params: { nodeId: 'child' } })
+
+    Object.assign(route, { name: 'node-detail', params: { nodeId: 'child' } })
+    await flushPromises()
+    expect(backButton().text()).toBe('← a')
+    await backButton().trigger('click')
+    expect(push).toHaveBeenLastCalledWith({ name: 'node-detail', params: { nodeId: 'a' } })
+
+    Object.assign(route, { name: 'node-detail', params: { nodeId: 'a' } })
+    await flushPromises()
+    expect(backButton().text()).toBe('← 홈')
+    await backButton().trigger('click')
+    expect(push).toHaveBeenLastCalledWith('/')
+
+    Object.assign(route, { name: 'home', params: {} })
+    await flushPromises()
+    expect(backButton().text()).toBe('노드 추가')
+  } finally {
+    wrapper.unmount()
+    Object.assign(route, { name: 'home', params: {} })
+    push.mockClear()
+  }
+})
 
 it('creates and removes individual connections while preserving their nodes', async () => {
   const wrapper = mount(HomeView, { global: { stubs: { RouterView: true } } })
@@ -129,12 +343,17 @@ it('creates and removes individual connections while preserving their nodes', as
 it('restores only the signed-in account connections when the workspace is opened again', async () => {
   const user = currentUser.value
   vi.mocked(loadConnections).mockImplementation(async (uid) =>
-    uid === 'owner' ? [{ from: 'a', to: 'b', description: '저장된 설명' }] : [],
+    uid === 'owner' ? [
+      { from: 'a', to: 'b', description: '저장된 설명' },
+      { from: 'b', to: 'child', description: '다른 그룹 연결' },
+    ] : [],
   )
   const wrapper = mount(HomeView, { global: { stubs: { RouterView: true } } })
   try {
     await flushPromises()
     expect(wrapper.get('.connection-description').text()).toBe('저장된 설명')
+    expect(wrapper.find('[aria-label="child"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-label="b ↔ child 연결선"]').exists()).toBe(false)
     currentUser.value = null
     await flushPromises()
     expect(wrapper.find('svg line').exists()).toBe(false)

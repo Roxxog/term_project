@@ -6,6 +6,7 @@ const props = defineProps<{
   node: Node
   selected: boolean
   zoom: number
+  moveDisabled: boolean
   connecting: boolean
   connectionSource: boolean
   connectionTarget: boolean
@@ -16,12 +17,13 @@ const emit = defineEmits<{
   confirmTitle: []
   changeColor: [color: NodeColor]
   changeTitleColor: [color: NodeTitleColor]
-  move: [x: number, y: number]
-  moveEnd: []
+  move: [x: number, y: number, event: PointerEvent]
+  moveEnd: [event: PointerEvent, origin: { x: number; y: number }]
   select: []
   startConnection: [event: MouseEvent]
   connect: []
   open: []
+  moveUp: []
   delete: []
 }>()
 
@@ -30,13 +32,18 @@ const draftTitle = computed({
   set: (title: string) => emit('update:draftTitle', title),
 })
 const titleInput = ref<HTMLInputElement | null>(null)
-const dragStart = ref<{ pointerId: number; offsetX: number; offsetY: number } | null>(null)
+const dragStart = ref<{
+  pointerId: number
+  offsetX: number
+  offsetY: number
+  origin: { x: number; y: number }
+} | null>(null)
 const isDragging = ref(false)
 
 watch(titleInput, (input) => input?.focus(), { flush: 'post' })
 
 function startDrag(event: PointerEvent) {
-  if (props.connecting || event.button !== 0 || dragStart.value) return
+  if (props.connecting || props.moveDisabled || event.button !== 0 || dragStart.value) return
   if (!(event.currentTarget instanceof HTMLElement)) return
 
   event.preventDefault()
@@ -46,6 +53,7 @@ function startDrag(event: PointerEvent) {
     pointerId: event.pointerId,
     offsetX: event.clientX - props.node.x * props.zoom,
     offsetY: event.clientY - props.node.y * props.zoom,
+    origin: { x: props.node.x, y: props.node.y },
   }
 }
 
@@ -63,14 +71,15 @@ function drag(event: PointerEvent) {
   if (!isDragging.value && Math.hypot(x - props.node.x, y - props.node.y) * props.zoom < 4) return
 
   isDragging.value = true
-  emit('move', x, y)
+  emit('move', x, y, event)
 }
 
 function stopDrag(event: PointerEvent) {
-  if (dragStart.value?.pointerId !== event.pointerId) return
+  const start = dragStart.value
+  if (!start || start.pointerId !== event.pointerId) return
 
   if (event.type === 'pointerup' && !isDragging.value) emit('select')
-  if (isDragging.value) emit('moveEnd')
+  if (isDragging.value) emit('moveEnd', event, start.origin)
   dragStart.value = null
   isDragging.value = false
 }
@@ -165,6 +174,15 @@ function stopDrag(event: PointerEvent) {
         제목 변경
       </button>
       <button class="workspace-action" type="button" @click="emit('startConnection', $event)">연결</button>
+      <button
+        v-if="node.parentId !== null"
+        class="workspace-action"
+        type="button"
+        :disabled="moveDisabled"
+        @click="emit('moveUp')"
+      >
+        상위로 이동
+      </button>
       <button class="workspace-action" type="button" aria-label="노드 삭제" @click="emit('delete')">삭제</button>
     </div>
   </div>
@@ -209,6 +227,11 @@ function stopDrag(event: PointerEvent) {
 
 .box-node--connection-target {
   cursor: crosshair;
+}
+
+.box-node[data-drop-target] {
+  outline: 3px solid #087f5b;
+  outline-offset: 3px;
 }
 
 .node-actions {

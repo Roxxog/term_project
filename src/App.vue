@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import { useRoute, useRouter } from 'vue-router'
 import { signOut } from 'firebase/auth'
-import { auth } from './firebase'
+import { useRoute, useRouter } from 'vue-router'
 import { currentUser } from './auth'
+import { auth } from './firebase'
 
-const router = useRouter()
 const route = useRoute()
+const router = useRouter()
 
 async function logout() {
   await signOut(auth)
@@ -16,7 +16,7 @@ async function logout() {
 <template>
   <header v-if="currentUser">
     <span>{{ currentUser.email }}</span>
-    <button v-if="route.name !== 'node-detail'" @click="logout">로그아웃</button>
+    <button v-if="route.name !== 'node-detail'" type="button" @click="logout">로그아웃</button>
   </header>
 
   <RouterView />
