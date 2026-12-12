@@ -17,8 +17,10 @@ vi.mock('vue-router', async () => {
   return { useRoute: () => route, useRouter: () => ({ push }) }
 })
 vi.mock('../models/nodeRepository', () => ({
-  loadNodes: async () => ['a', 'b', 'c', 'child'].map((id, index) => {
-    const node = new Node(id, id === 'child' ? 'a' : null)
+  loadNodes: async () => [
+    new Node('a'), new Node('b'), new Node('c'), new Node('child', 'a'), new Node('grandchild', 'child'),
+  ].map((node, index) => {
+    const id = node.id
     node.draftTitle = id
     node.confirmTitle()
     node.moveTo(index * 100, index === 2 ? 100 : 0)
@@ -39,12 +41,18 @@ vi.mock('../models/nodeConnectionRepository', () => ({
 it('shows the parent destination and navigates up to the parent and home', async () => {
   const route = useRoute()
   const push = vi.mocked(useRouter().push)
-  Object.assign(route, { name: 'node-detail', params: { nodeId: 'child' } })
+  Object.assign(route, { name: 'node-detail', params: { nodeId: 'grandchild' } })
   const wrapper = mount(HomeView)
   try {
     await flushPromises()
     const backButton = () => wrapper.get('.workspace-tools button:first-child')
 
+    expect(backButton().text()).toBe('← child')
+    await backButton().trigger('click')
+    expect(push).toHaveBeenLastCalledWith({ name: 'node-detail', params: { nodeId: 'child' } })
+
+    Object.assign(route, { name: 'node-detail', params: { nodeId: 'child' } })
+    await flushPromises()
     expect(backButton().text()).toBe('← a')
     await backButton().trigger('click')
     expect(push).toHaveBeenLastCalledWith({ name: 'node-detail', params: { nodeId: 'a' } })

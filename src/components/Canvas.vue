@@ -14,6 +14,7 @@ defineOptions({ name: 'WorkspaceCanvas' })
 
 const nodes = ref<Node[]>([])
 const nodesByParent = computed(() => groupNodesByParent(nodes.value))
+const nodesById = computed(() => new Map(nodes.value.map((node) => [node.id, node])))
 const selectedNodeId = ref<string | null>(null)
 const uid = computed(() => currentUser.value?.uid)
 const loading = ref(false)
@@ -40,9 +41,27 @@ const currentNodeId = computed(() => {
 })
 const visibleNodes = computed(() => nodesByParent.value.get(currentNodeId.value) ?? [])
 const isNodeDetail = computed(() => route.name === 'node-detail')
+const parents = computed(() => {
+  const currentId = currentNodeId.value
+  if (currentId === null) return []
+
+  const path: string[] = []
+  const visited = new Set([currentId])
+  let parentId = nodesById.value.get(currentId)?.getParentId()
+  while (parentId != null) {
+    if (visited.has(parentId)) return []
+    const parent = nodesById.value.get(parentId)
+    if (!parent) break
+    path.push(parent.id)
+    visited.add(parent.id)
+    parentId = parent.getParentId()
+  }
+  return path.reverse()
+})
 const parentNode = computed(() => {
-  const current = nodes.value.find((node) => node.id === currentNodeId.value)
-  return nodes.value.find((node) => node.id === current?.parentId)
+  const path = parents.value
+  const parentId = path[path.length - 1]
+  return parentId === undefined ? undefined : nodesById.value.get(parentId)
 })
 const parentTitle = computed(() => parentNode.value ? parentNode.value.title || '제목 없는 노드' : '홈')
 

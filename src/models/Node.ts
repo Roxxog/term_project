@@ -35,6 +35,10 @@ export class Node {
     this.parentId = parentId
   }
 
+  getParentId(): string | null {
+    return this.parentId
+  }
+
   moveTo(x: number, y: number) {
     this.x = x
     this.y = y
