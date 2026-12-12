@@ -1,3 +1,5 @@
+import { CanvasItem } from './CanvasItem'
+
 export const nodeColors = [
   { name: '회색 (기본)', value: '#a0a0a0' },
   { name: '빨강', value: '#f5a6a6' },
@@ -18,30 +20,16 @@ export const nodeTitleColors = [
 
 export type NodeTitleColor = (typeof nodeTitleColors)[number]['value']
 
-export class Node {
-  readonly id: string
-  parentId: string | null
+export class Node extends CanvasItem {
   title = ''
   description = ''
   draftTitle = ''
   isEditingTitle = true
-  x = 0
-  y = 0
   color: NodeColor = nodeColors[0].value
   titleColor: NodeTitleColor = nodeTitleColors[0].value
 
   constructor(id: string, parentId: string | null = null) {
-    this.id = id
-    this.parentId = parentId
-  }
-
-  getParentId(): string | null {
-    return this.parentId
-  }
-
-  moveTo(x: number, y: number) {
-    this.x = x
-    this.y = y
+    super(id, parentId)
   }
 
   setColor(color: NodeColor) {
