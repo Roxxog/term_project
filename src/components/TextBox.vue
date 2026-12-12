@@ -1,14 +1,28 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { TextBox } from '../models/TextBox'
 
 const props = defineProps<{ textBox: TextBox; zoom: number }>()
-const emit = defineEmits<{ move: [event: PointerEvent]; moveEnd: [event: PointerEvent] }>()
+const emit = defineEmits<{ move: [event: PointerEvent]; moveEnd: [event: PointerEvent]; moveUp: []; save: [] }>()
 const input = ref<HTMLTextAreaElement | null>(null)
 const isEditing = ref(false)
 const isDragging = ref(false)
 let dragStart: { pointerId: number; clientX: number; clientY: number; x: number; y: number } | undefined
 let resizeStart: { pointerId: number; x: number; y: number; width: number; height: number } | undefined
+let textSaveTimer: ReturnType<typeof setTimeout> | undefined
+
+function flushTextSave() {
+  if (textSaveTimer === undefined) return
+  clearTimeout(textSaveTimer)
+  textSaveTimer = undefined
+  emit('save')
+}
+
+watch(() => props.textBox.text, () => {
+  clearTimeout(textSaveTimer)
+  textSaveTimer = setTimeout(flushTextSave, 400)
+}, { flush: 'sync' })
+onBeforeUnmount(flushTextSave)
 
 watch([
   input,
@@ -31,6 +45,7 @@ async function startEditing() {
 
 function finishEditing() {
   isEditing.value = false
+  flushTextSave()
 }
 
 function startDrag(event: PointerEvent) {
@@ -86,7 +101,9 @@ function resize(event: PointerEvent) {
 }
 
 function stopResize(event: PointerEvent) {
-  if (resizeStart?.pointerId === event.pointerId) resizeStart = undefined
+  if (!resizeStart || resizeStart.pointerId !== event.pointerId) return
+  resizeStart = undefined
+  emit('save')
 }
 
 function resizeWithKeyboard(event: KeyboardEvent) {
@@ -98,6 +115,7 @@ function resizeWithKeyboard(event: KeyboardEvent) {
   event.preventDefault()
   const [width, height] = change
   props.textBox.resizeTo(props.textBox.width + width, props.textBox.height + height)
+  emit('save')
 }
 </script>
 
@@ -139,8 +157,13 @@ function resizeWithKeyboard(event: KeyboardEvent) {
       @lostpointercapture.stop="stopResize"
       @keydown="resizeWithKeyboard"
     />
+    <div v-if="textBox.parentId !== null" class="text-box-actions" @pointerdown.stop @dblclick.stop>
+      <button class="workspace-action" type="button" @click="emit('moveUp')">상위로 이동</button>
+    </div>
   </div>
 </template>
+
+<style scoped src="./workspace-action.css"></style>
 
 <style scoped>
 .canvas-text-box {
@@ -154,6 +177,18 @@ function resizeWithKeyboard(event: KeyboardEvent) {
 
 .canvas-text-box:focus-within {
   outline-color: #245fbb;
+  z-index: 1;
+}
+
+.text-box-actions {
+  display: none;
+  position: absolute;
+  top: calc(100% + 0.375rem);
+  right: 0;
+}
+
+.canvas-text-box:focus-within .text-box-actions {
+  display: block;
 }
 
 textarea {

@@ -5,6 +5,7 @@ import { reactive } from 'vue'
 import TextBoxView from '../components/TextBox.vue'
 import { Node } from '../models/Node'
 import { TextBox } from '../models/TextBox'
+import { loadTextBoxes, saveTextBox } from '../models/textBoxRepository'
 import HomeView from '../views/HomeView.vue'
 
 vi.mock('../auth', async () => {
@@ -26,6 +27,15 @@ vi.mock('../models/nodeConnectionRepository', () => ({
   loadConnections: async () => [],
 }))
 
+vi.mock('../models/textBoxRepository', () => {
+  let nextId = 0
+  return {
+    createTextBox: (_uid: string, parentId: string | null) => new TextBox(`text-${++nextId}`, parentId),
+    loadTextBoxes: vi.fn(async () => []),
+    saveTextBox: vi.fn(async () => {}),
+  }
+})
+
 it('creates editable text boxes in the current canvas and restores them on return', async () => {
   const route = useRoute()
   const wrapper = mount(HomeView)
@@ -45,6 +55,10 @@ it('creates editable text boxes in the current canvas and restores them on retur
     await addText()
     await textBox().trigger('dblclick')
     await textBox().setValue('첫 줄\n둘째 줄')
+    await textBox().trigger('blur')
+    expect(saveTextBox).toHaveBeenLastCalledWith('owner', expect.objectContaining({
+      parentId: 'parent', text: '첫 줄\n둘째 줄', width: 192, height: 80,
+    }))
 
     Object.assign(route, { name: 'home', params: {} })
     await flushPromises()
@@ -59,7 +73,32 @@ it('creates editable text boxes in the current canvas and restores them on retur
   }
 })
 
-it('drops a text box into a node and shows it only inside that node', async () => {
+it('loads saved text, location and size when the canvas is opened', async () => {
+  const saved = new TextBox('saved', 'parent')
+  saved.setText('저장한 메모')
+  saved.moveTo(24, 42)
+  saved.resizeTo(240, 120)
+  vi.mocked(loadTextBoxes).mockResolvedValueOnce([saved])
+  const route = useRoute()
+  Object.assign(route, { name: 'node-detail', params: { nodeId: 'parent' } })
+  const wrapper = mount(HomeView)
+  try {
+    await flushPromises()
+    expect(loadTextBoxes).toHaveBeenLastCalledWith('owner')
+    const box = wrapper.get<HTMLElement>('.canvas-text-box')
+    const editor = box.get<HTMLTextAreaElement>('textarea')
+    expect(editor.element.value).toBe('저장한 메모')
+    expect(editor.element.style.height).toBe('120px')
+    expect(box.element.style.left).toBe('24px')
+    expect(box.element.style.top).toBe('42px')
+    expect(box.element.style.width).toBe('240px')
+  } finally {
+    wrapper.unmount()
+    Object.assign(route, { name: 'home', params: {} })
+  }
+})
+
+it('drops a text box into a node and moves it back to the parent canvas', async () => {
   const route = useRoute()
   const wrapper = mount(HomeView)
   const originalHitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint')
@@ -83,12 +122,23 @@ it('drops a text box into a node and shows it only inside that node', async () =
     await textBox.trigger('pointermove', { pointerId: 1, clientX: 120, clientY: 20 })
     expect(wrapper.get('[data-drop-target]').element).toBe(target.element)
     await textBox.trigger('pointerup', { pointerId: 1, clientX: 120, clientY: 20 })
+    expect(saveTextBox).toHaveBeenLastCalledWith('owner', expect.objectContaining({ parentId: 'parent' }))
     expect(wrapper.find('.canvas-text-box').exists()).toBe(false)
     expect(wrapper.find('[data-drop-target]').exists()).toBe(false)
 
     Object.assign(route, { name: 'node-detail', params: { nodeId: 'parent' } })
     await flushPromises()
     expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('노드에 넣을 메모')
+    await wrapper.get('.text-box-actions button').trigger('click')
+    expect(saveTextBox).toHaveBeenLastCalledWith('owner', expect.objectContaining({ parentId: null, x: 160 }))
+    expect(wrapper.find('.canvas-text-box').exists()).toBe(false)
+
+    Object.assign(route, { name: 'home', params: {} })
+    await flushPromises()
+    const moved = wrapper.get<HTMLElement>('.canvas-text-box')
+    expect(moved.element.style.left).toBe('160px')
+    expect(moved.get<HTMLTextAreaElement>('textarea').element.value).toBe('노드에 넣을 메모')
+    expect(moved.find('.text-box-actions').exists()).toBe(false)
   } finally {
     wrapper.unmount()
     Object.assign(route, { name: 'home', params: {} })

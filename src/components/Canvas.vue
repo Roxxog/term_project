@@ -8,7 +8,8 @@ import { useNodeConnections } from '../composables/useNodeConnections'
 import { loadConnections, removeConnection, saveConnection, updateConnectionDescription, type NodeConnection } from '../models/nodeConnectionRepository'
 import { currentUser } from '../auth'
 import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
-import { TextBox } from '../models/TextBox'
+import type { TextBox } from '../models/TextBox'
+import { createTextBox, loadTextBoxes, saveTextBox } from '../models/textBoxRepository'
 import { groupNodesByParent } from '../models/groupNodesByParent'
 import { createNode, loadNodes, moveNodesBetweenGroups, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
 
@@ -16,7 +17,8 @@ defineOptions({ name: 'WorkspaceCanvas' })
 
 const nodes = ref<Node[]>([])
 const textBoxes = ref<TextBox[]>([])
-let nextTextBoxId = 0
+const textBoxesLoading = ref(false)
+const textBoxesLoadFailed = ref(false)
 const nodesByParent = ref(new Map<string | null, Node[]>())
 const nodesById = computed(() => new Map(nodes.value.map((node) => [node.id, node])))
 const selectedNodeId = ref<string | null>(null)
@@ -53,6 +55,7 @@ const canAddCanvasItem = computed(() => {
   const parentId = currentNodeId.value
   return parentId === null ? !isNodeDetail.value : nodesById.value.has(parentId)
 })
+const canAddTextBox = computed(() => canAddCanvasItem.value && !textBoxesLoading.value && !textBoxesLoadFailed.value)
 const parents = computed(() => {
   const currentId = currentNodeId.value
   if (currentId === null) return []
@@ -128,6 +131,8 @@ watch(uid, async (owner, _previous, onCleanup) => {
   onCleanup(() => { active = false })
   nodes.value = []
   textBoxes.value = []
+  textBoxesLoading.value = !!owner
+  textBoxesLoadFailed.value = false
   nodesByParent.value.clear()
   nodeConnections.reset()
   connectionWrite.value = null
@@ -138,6 +143,14 @@ watch(uid, async (owner, _previous, onCleanup) => {
   writeError.value = ''
   loading.value = !!owner
   if (!owner) return
+
+  void loadTextBoxes(owner).then((savedTextBoxes) => {
+    if (active) textBoxes.value = savedTextBoxes
+  }).catch(() => {
+    if (active) textBoxesLoadFailed.value = true
+  }).finally(() => {
+    if (active) textBoxesLoading.value = false
+  })
 
   try {
     const [savedNodes, savedConnections] = await Promise.all([loadNodes(owner), loadConnections(owner)])
@@ -264,11 +277,25 @@ function addNode() {
 }
 
 function addTextBox() {
-  if (!canAddCanvasItem.value) return
+  const owner = uid.value
+  if (!owner || !canAddTextBox.value) return
   finishEditingOnWorkspaceClick()
-  const textBox = new TextBox(`text-${++nextTextBoxId}`, currentNodeId.value)
+  const textBox = createTextBox(owner, currentNodeId.value)
   textBox.moveTo(-viewX.value / zoom.value - textBox.width / 2, -viewY.value / zoom.value - textBox.height / 2)
   textBoxes.value.push(textBox)
+  void persistTextBox(textBox)
+}
+
+async function persistTextBox(textBox: TextBox) {
+  const owner = uid.value
+  if (!owner || !textBoxes.value.includes(textBox)) return
+  try {
+    await saveTextBox(owner, textBox)
+  } catch {
+    if (uid.value === owner && textBoxes.value.includes(textBox)) {
+      writeError.value = '텍스트 상자를 저장하지 못했습니다. 네트워크와 접근 권한을 확인해 주세요.'
+    }
+  }
 }
 
 function addToParentGroup(node: Node) {
@@ -313,14 +340,23 @@ function trackTextBoxDrop(event: PointerEvent) {
 
 function finishTextBoxMove(textBox: TextBox, event: PointerEvent) {
   dropTargetId.value = null
-  if (event.type !== 'pointerup') return
-  const targetId = findDropTarget(null, event)
-  if (targetId === null) return
-  const target = nodesById.value.get(targetId)
-  if (!target || target.getParentId() !== textBox.parentId) return
+  const targetId = event.type === 'pointerup' ? findDropTarget(null, event) : null
+  const target = targetId === null ? undefined : nodesById.value.get(targetId)
+  if (target && target.getParentId() === textBox.parentId) {
+    textBox.parentId = target.id
+    textBox.moveTo(-textBox.width / 2, -textBox.height / 2)
+  }
+  void persistTextBox(textBox)
+}
 
-  textBox.parentId = target.id
-  textBox.moveTo(-textBox.width / 2, -textBox.height / 2)
+function moveTextBoxUp(textBox: TextBox) {
+  if (textBox.parentId === null) return
+  const parent = nodesById.value.get(textBox.parentId)
+  if (!parent) return
+
+  textBox.parentId = parent.getParentId()
+  textBox.moveTo(parent.x + 160, parent.y - textBox.height / 2)
+  void persistTextBox(textBox)
 }
 
 async function finishNodeMove(node: Node, event: PointerEvent, origin: { x: number; y: number }) {
@@ -524,7 +560,7 @@ function openParent() {
       </button>
       <button type="button" :disabled="!canAddCanvasItem" @click="addNode">노드 추가</button>
       <button type="button" :disabled="!visibleNodes.length" @click="fitNodes">모든 노드 보기</button>
-      <button type="button" :disabled="!canAddCanvasItem" @click="addTextBox">텍스트 추가</button>
+      <button type="button" :disabled="!canAddTextBox" @click="addTextBox">텍스트 추가</button>
     </div>
     <div
       ref="canvas"
@@ -575,6 +611,8 @@ function openParent() {
         :zoom="zoom"
         @move="trackTextBoxDrop"
         @move-end="finishTextBoxMove(textBox, $event)"
+        @move-up="moveTextBoxUp(textBox)"
+        @save="persistTextBox(textBox)"
       />
     </div>
   </main>
@@ -584,6 +622,9 @@ function openParent() {
   <div v-else-if="writeError" class="storage-status" role="alert">
     {{ writeError }} <button type="button" @click="writeError = ''">닫기</button>
   </div>
+  <p v-else-if="textBoxesLoadFailed" class="storage-status" role="alert">
+    텍스트 상자를 불러오지 못했습니다. Firestore 접근 규칙을 확인하고 새로고침해 주세요.
+  </p>
 </template>
 
 <style scoped>
