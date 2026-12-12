@@ -45,6 +45,22 @@ vi.mock('../models/textBoxRepository', () => ({
   loadTextBoxes: async () => [],
 }))
 
+it('clears the node selection when the workspace background is clicked', async () => {
+  const wrapper = mount(HomeView)
+
+  try {
+    await flushPromises()
+    const node = wrapper.get('[aria-label="a"]')
+    await node.trigger('keydown', { key: 'Enter' })
+    expect(node.classes()).toContain('box-node--selected')
+
+    await wrapper.get('.workspace').trigger('click')
+    expect(node.classes()).not.toContain('box-node--selected')
+  } finally {
+    wrapper.unmount()
+  }
+})
+
 it('adds and removes a node without regrouping the loaded nodes', async () => {
   const groupNodes = vi.spyOn(grouping, 'groupNodesByParent')
   const node = new Node('new-node')
