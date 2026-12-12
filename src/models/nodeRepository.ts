@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, setDoc, updateDoc, writeBatch } from 'firebase/firestore'
+import { collection, doc, getDocs, runTransaction, setDoc, updateDoc, writeBatch } from 'firebase/firestore'
 import { db } from '../firebase'
 import { Node, nodeColors, nodeTitleColors } from './Node'
 import { findNodeConnectionDocuments } from './nodeConnectionRepository'
@@ -54,4 +54,20 @@ export async function removeNode(uid: string, id: string) {
 
 export function updateNode(uid: string, id: string, changes: NodeChanges) {
   return updateDoc(doc(nodeCollection(uid), id), changes)
+}
+
+export async function moveNodeToParent(uid: string, nodeId: string, parentId: string, previousParentId: string | null) {
+  const nodes = nodeCollection(uid)
+  const node = doc(nodes, nodeId)
+  const parent = doc(nodes, parentId)
+
+  await runTransaction(db, async (transaction) => {
+    const [source, target] = await Promise.all([transaction.get(node), transaction.get(parent)])
+    if (nodeId === parentId || !source.exists() || !target.exists() ||
+      (source.data().parentId ?? null) !== previousParentId ||
+      (target.data().parentId ?? null) !== previousParentId) {
+      throw new Error('Nodes are no longer in the same group')
+    }
+    transaction.update(node, { parentId, x: 0, y: 0 })
+  })
 }

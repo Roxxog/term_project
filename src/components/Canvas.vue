@@ -8,7 +8,7 @@ import { loadConnections, removeConnection, saveConnection, updateConnectionDesc
 import { currentUser } from '../auth'
 import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
 import { groupNodesByParent } from '../models/groupNodesByParent'
-import { createNode, loadNodes, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
+import { createNode, loadNodes, moveNodeToParent, removeNode, saveNode, updateNode, type NodeChanges } from '../models/nodeRepository'
 
 defineOptions({ name: 'WorkspaceCanvas' })
 
@@ -17,6 +17,7 @@ const nodesByParent = ref(new Map<string | null, Node[]>())
 const nodesById = computed(() => new Map(nodes.value.map((node) => [node.id, node])))
 const selectedNodeId = ref<string | null>(null)
 const dropTargetId = ref<string | null>(null)
+const reparenting = ref<string | null>(null)
 const uid = computed(() => currentUser.value?.uid)
 const loading = ref(false)
 const loadFailed = ref(false)
@@ -253,17 +254,31 @@ function addNode() {
   const node = createNode(owner, currentNodeId.value)
   node.moveTo(-viewX.value / zoom.value, -viewY.value / zoom.value)
   nodes.value.push(node)
+  addToParentGroup(node)
+}
+
+function addToParentGroup(node: Node) {
   const parentId = node.getParentId()
   const siblings = nodesByParent.value.get(parentId)
   if (siblings) siblings.push(node)
   else nodesByParent.value.set(parentId, [node])
 }
 
+function removeFromParentGroup(node: Node) {
+  const parentId = node.getParentId()
+  const siblings = nodesByParent.value.get(parentId)
+  const index = siblings?.indexOf(node) ?? -1
+  if (!siblings || index === -1) return
+  siblings.splice(index, 1)
+  if (!siblings.length) nodesByParent.value.delete(parentId)
+}
+
 function findDropTarget(draggedNodeId: string, { clientX, clientY }: PointerEvent) {
   for (const element of document.elementsFromPoint(clientX, clientY)) {
     const card = element.closest<HTMLElement>('[data-node-id]')
     const targetId = card?.dataset.nodeId
-    if (!card || !targetId || targetId === draggedNodeId || !canvas.value?.contains(card)) continue
+    if (!card || !targetId || targetId === draggedNodeId || deleting.has(targetId) ||
+      !canvas.value?.contains(card)) continue
 
     const { left, right, top, bottom } = card.getBoundingClientRect()
     if (clientX >= left && clientX <= right && clientY >= top && clientY <= bottom) {
@@ -278,9 +293,44 @@ function moveNode(node: Node, x: number, y: number, event: PointerEvent) {
   dropTargetId.value = findDropTarget(node.id, event)
 }
 
-function finishNodeMove(node: Node) {
+async function finishNodeMove(node: Node, event: PointerEvent, origin: { x: number; y: number }) {
   dropTargetId.value = null
-  void persistNode(node, { x: node.x, y: node.y })
+  const targetId = event.type === 'pointerup' ? findDropTarget(node.id, event) : null
+  const target = targetId ? nodesById.value.get(targetId) : undefined
+  const owner = uid.value
+  const previousParentId = node.getParentId()
+  if (!target || target.getParentId() !== previousParentId) {
+    await persistNode(node, { x: node.x, y: node.y })
+    return
+  }
+  if (!owner || reparenting.value || deleting.has(node.id)) return
+
+  reparenting.value = node.id
+  node.moveTo(origin.x, origin.y)
+  try {
+    for (const endpoint of [node, target]) {
+      if (uid.value !== owner) return
+      if (!savedNodeIds.has(endpoint.id)) {
+        if (endpoint.isEditingTitle) endpoint.confirmTitle()
+        if (!await persistNode(endpoint, {})) return
+      }
+    }
+    if (uid.value !== owner || nodesById.value.get(node.id) !== node) return
+    await moveNodeToParent(owner, node.id, target.id, previousParentId)
+    if (uid.value !== owner || nodesById.value.get(node.id) !== node) return
+
+    removeFromParentGroup(node)
+    node.parentId = target.id
+    node.moveTo(0, 0)
+    addToParentGroup(node)
+    if (selectedNodeId.value === node.id) selectedNodeId.value = null
+  } catch {
+    if (uid.value === owner && nodesById.value.get(node.id) === node) {
+      writeError.value = '노드를 이동하지 못했습니다. 다시 시도해 주세요.'
+    }
+  } finally {
+    reparenting.value = null
+  }
 }
 
 function startPan(event: PointerEvent) {
@@ -349,7 +399,7 @@ function fitNodes() {
 
 async function deleteNode(id: string) {
   const owner = uid.value
-  if (!owner || connectionWrite.value || deleting.has(id)) return
+  if (!owner || connectionWrite.value || reparenting.value || deleting.has(id)) return
 
   deleting.add(id)
   try {
@@ -357,15 +407,7 @@ async function deleteNode(id: string) {
     if (uid.value !== owner) return
     savedNodeIds.delete(id)
     const node = nodesById.value.get(id)
-    if (node) {
-      const parentId = node.getParentId()
-      const siblings = nodesByParent.value.get(parentId)
-      const index = siblings?.indexOf(node) ?? -1
-      if (siblings && index !== -1) {
-        siblings.splice(index, 1)
-        if (!siblings.length) nodesByParent.value.delete(parentId)
-      }
-    }
+    if (node) removeFromParentGroup(node)
     nodes.value = nodes.value.filter((node) => node.id !== id)
     nodeConnections.removeNode(id)
     if (selectedNodeId.value === id) selectedNodeId.value = null
@@ -445,6 +487,7 @@ function openParent() {
         :data-node-id="node.id"
         :data-drop-target="dropTargetId === node.id ? '' : undefined"
         :zoom="zoom"
+        :move-disabled="reparenting !== null"
         :selected="selectedNodeId === node.id"
         :connecting="sourceId !== null"
         :connection-source="sourceId === node.id"
@@ -460,7 +503,7 @@ function openParent() {
         @change-color="changeColor(node, $event)"
         @change-title-color="changeTitleColor(node, $event)"
         @move="(x, y, event) => moveNode(node, x, y, event)"
-        @move-end="finishNodeMove(node)"
+        @move-end="(event, origin) => finishNodeMove(node, event, origin)"
       />
     </div>
   </main>

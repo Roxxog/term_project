@@ -6,6 +6,7 @@ const props = defineProps<{
   node: Node
   selected: boolean
   zoom: number
+  moveDisabled: boolean
   connecting: boolean
   connectionSource: boolean
   connectionTarget: boolean
@@ -17,7 +18,7 @@ const emit = defineEmits<{
   changeColor: [color: NodeColor]
   changeTitleColor: [color: NodeTitleColor]
   move: [x: number, y: number, event: PointerEvent]
-  moveEnd: []
+  moveEnd: [event: PointerEvent, origin: { x: number; y: number }]
   select: []
   startConnection: [event: MouseEvent]
   connect: []
@@ -30,13 +31,18 @@ const draftTitle = computed({
   set: (title: string) => emit('update:draftTitle', title),
 })
 const titleInput = ref<HTMLInputElement | null>(null)
-const dragStart = ref<{ pointerId: number; offsetX: number; offsetY: number } | null>(null)
+const dragStart = ref<{
+  pointerId: number
+  offsetX: number
+  offsetY: number
+  origin: { x: number; y: number }
+} | null>(null)
 const isDragging = ref(false)
 
 watch(titleInput, (input) => input?.focus(), { flush: 'post' })
 
 function startDrag(event: PointerEvent) {
-  if (props.connecting || event.button !== 0 || dragStart.value) return
+  if (props.connecting || props.moveDisabled || event.button !== 0 || dragStart.value) return
   if (!(event.currentTarget instanceof HTMLElement)) return
 
   event.preventDefault()
@@ -46,6 +52,7 @@ function startDrag(event: PointerEvent) {
     pointerId: event.pointerId,
     offsetX: event.clientX - props.node.x * props.zoom,
     offsetY: event.clientY - props.node.y * props.zoom,
+    origin: { x: props.node.x, y: props.node.y },
   }
 }
 
@@ -67,10 +74,11 @@ function drag(event: PointerEvent) {
 }
 
 function stopDrag(event: PointerEvent) {
-  if (dragStart.value?.pointerId !== event.pointerId) return
+  const start = dragStart.value
+  if (!start || start.pointerId !== event.pointerId) return
 
   if (event.type === 'pointerup' && !isDragging.value) emit('select')
-  if (isDragging.value) emit('moveEnd')
+  if (isDragging.value) emit('moveEnd', event, start.origin)
   dragStart.value = null
   isDragging.value = false
 }

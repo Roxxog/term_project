@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { useRoute, useRouter } from 'vue-router'
 import { Node } from '../models/Node'
 import * as grouping from '../models/groupNodesByParent'
-import { createNode, saveNode } from '../models/nodeRepository'
+import { createNode, moveNodeToParent, saveNode, updateNode } from '../models/nodeRepository'
 import HomeView from '../views/HomeView.vue'
 import { currentUser } from '../auth'
 import { loadConnections, saveConnection, updateConnectionDescription, removeConnection } from '../models/nodeConnectionRepository'
@@ -29,6 +29,7 @@ vi.mock('../models/nodeRepository', () => ({
     return node
   }),
   createNode: vi.fn(),
+  moveNodeToParent: vi.fn(async () => {}),
   removeNode: vi.fn(),
   saveNode: vi.fn(),
   updateNode: vi.fn(),
@@ -99,7 +100,8 @@ it('creates and saves a node under the currently open parent', async () => {
   }
 })
 
-it('finds the top node beneath the dragged card and clears the target when dragging ends', async () => {
+it('saves position on a blank drop and moves a node into the top target on a node drop', async () => {
+  const route = useRoute()
   const wrapper = mount(HomeView)
   const originalHitTest = Object.getOwnPropertyDescriptor(document, 'elementsFromPoint')
   const elementsFromPoint = vi.fn()
@@ -123,14 +125,33 @@ it('finds the top node beneath the dragged card and clears the target when dragg
     elementsFromPoint.mockReturnValue([source.element])
     await source.trigger('pointermove', { pointerId: 1, clientX: 200, clientY: 20 })
     expect(wrapper.find('[data-drop-target]').exists()).toBe(false)
+    await source.trigger('pointerup', { pointerId: 1, clientX: 200, clientY: 20 })
+    expect(updateNode).toHaveBeenLastCalledWith('owner', 'a', { x: 200, y: 10 })
 
+    await source.trigger('pointerdown', { button: 0, pointerId: 1, clientX: 200, clientY: 20 })
     elementsFromPoint.mockReturnValue([source.element, target.element])
     await source.trigger('pointermove', { pointerId: 1, clientX: 120, clientY: 20 })
     expect(wrapper.get('[data-drop-target]').element).toBe(target.element)
+    vi.mocked(moveNodeToParent).mockRejectedValueOnce(new Error('Could not save move'))
     await source.trigger('pointerup', { pointerId: 1, clientX: 120, clientY: 20 })
+    await flushPromises()
+    expect(source.element.style.left).toBe('200px')
+    expect(wrapper.get('[role="alert"]').text()).toContain('노드를 이동하지 못했습니다')
+
+    await source.trigger('pointerdown', { button: 0, pointerId: 1, clientX: 200, clientY: 20 })
+    await source.trigger('pointermove', { pointerId: 1, clientX: 120, clientY: 20 })
+    await source.trigger('pointerup', { pointerId: 1, clientX: 120, clientY: 20 })
+    await flushPromises()
     expect(wrapper.find('[data-drop-target]').exists()).toBe(false)
+    expect(moveNodeToParent).toHaveBeenLastCalledWith('owner', 'a', 'b', null)
+    expect(wrapper.find('[data-node-id="a"]').exists()).toBe(false)
+
+    Object.assign(route, { name: 'node-detail', params: { nodeId: 'b' } })
+    await flushPromises()
+    expect(wrapper.find('[data-node-id="a"]').exists()).toBe(true)
   } finally {
     wrapper.unmount()
+    Object.assign(route, { name: 'home', params: {} })
     if (originalHitTest) Object.defineProperty(document, 'elementsFromPoint', originalHitTest)
     else Reflect.deleteProperty(document, 'elementsFromPoint')
   }
