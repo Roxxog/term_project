@@ -41,6 +41,9 @@ vi.mock('../models/nodeConnectionRepository', () => ({
   updateConnectionDescription: vi.fn(async () => {}),
   removeConnection: vi.fn(async () => {}),
 }))
+vi.mock('../models/textBoxRepository', () => ({
+  loadTextBoxes: async () => [],
+}))
 
 it('adds and removes a node without regrouping the loaded nodes', async () => {
   const groupNodes = vi.spyOn(grouping, 'groupNodesByParent')
