@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { FirebaseError } from 'firebase/app'
 import { signInWithEmailAndPassword } from 'firebase/auth'
 import { auth } from '../firebase'
 
@@ -25,7 +26,9 @@ async function login() {
     await router.push('/')
   } catch (error) {
     errorMessage.value =
-      error instanceof Error ? error.message : '로그인에 실패했습니다.'
+      error instanceof FirebaseError && error.code === 'auth/invalid-credential'
+        ? '이메일 또는 비밀번호가 올바르지 않습니다.'
+        : '로그인에 실패했습니다. 잠시 후 다시 시도해 주세요.'
   } finally {
     loading.value = false
   }
