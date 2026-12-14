@@ -13,10 +13,11 @@ vi.mock('../auth', async () => {
   return { currentUser: ref({ uid: 'owner' }) }
 })
 
+const push = vi.hoisted(() => vi.fn())
 vi.mock('vue-router', async () => {
   const { reactive } = await import('vue')
   const route = reactive({ name: 'home', params: {} })
-  return { useRoute: () => route, useRouter: () => ({ push: vi.fn() }) }
+  return { useRoute: () => route, useRouter: () => ({ push }) }
 })
 
 vi.mock('../models/nodeRepository', () => ({
@@ -33,6 +34,27 @@ vi.mock('../models/textBoxRepository', () => {
     createTextBox: (_uid: string, parentId: string | null) => new TextBox(`text-${++nextId}`, parentId),
     loadTextBoxes: vi.fn(async () => []),
     saveTextBox: vi.fn(async () => {}),
+  }
+})
+
+it('현재 계정에 없는 노드만 조회 완료 후 안내하고 홈으로 복귀한다', async () => {
+  const route = useRoute()
+  Object.assign(route, { name: 'node-detail', params: { nodeId: 'unknown' } })
+  const wrapper = mount(HomeView)
+  try {
+    expect(wrapper.find('.missing-node').exists()).toBe(false)
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('노드를 찾을 수 없습니다')
+    expect(wrapper.find('.workspace-tools').exists()).toBe(false)
+    await wrapper.get('.missing-node button').trigger('click')
+    expect(push).toHaveBeenCalledWith('/')
+    Object.assign(route, { params: { nodeId: 'parent' } })
+    await flushPromises()
+    expect(wrapper.find('.missing-node').exists()).toBe(false)
+    expect(wrapper.get('.workspace-tools button:last-child').attributes('disabled')).toBeUndefined()
+  } finally {
+    wrapper.unmount()
+    Object.assign(route, { name: 'home', params: {} })
   }
 })
 

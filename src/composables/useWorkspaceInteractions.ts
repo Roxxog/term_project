@@ -62,6 +62,10 @@ export function useWorkspaceInteractions(
   const visibleNodes = computed(() => nodesByParent.value.get(currentNodeId.value) ?? [])
   const visibleTextBoxes = computed(() => textBoxes.value.filter(({ parentId }) => parentId === currentNodeId.value))
   const isNodeDetail = computed(() => route.name === 'node-detail')
+  const missingNode = computed(() =>
+    !!uid.value && !loading.value && !loadFailed.value && isNodeDetail.value &&
+    (!currentNodeId.value || !nodesById.value.has(currentNodeId.value)),
+  )
   const canAddCanvasItem = computed(() => {
     if (!uid.value || loading.value || loadFailed.value) return false
     const parentId = currentNodeId.value
@@ -296,7 +300,7 @@ export function useWorkspaceInteractions(
   return {
     visibleNodes, visibleTextBoxes, connections, sourceId, selectedConnection, connectionPointer,
     connectionTargetIds, connectionWrite, selectedNodeId, dropTargetId, reparenting, viewX, viewY, zoom,
-    isPanning, isNodeDetail, parentTitle, loading, loadFailed, writeError, textBoxesLoadFailed,
+    isPanning, isNodeDetail, missingNode, parentTitle, loading, loadFailed, writeError, textBoxesLoadFailed,
     canAddCanvasItem, canAddTextBox, canUndo, startPan, updateConnectionPointer, pan, stopPan,
     handleWorkspaceClick, zoomAtCenter, fitNodes, openParent, addNode, addTextBox, undoLastNodeChange,
     saveConnectionDescription, selectConnection, deleteConnection, selectNode, startConnection,

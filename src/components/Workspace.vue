@@ -9,7 +9,7 @@ const canvas = computed(() => canvasView.value?.element ?? null)
 const {
   visibleNodes, visibleTextBoxes, connections, sourceId, selectedConnection, connectionPointer,
   connectionTargetIds, connectionWrite, selectedNodeId, dropTargetId, reparenting, viewX, viewY, zoom,
-  isPanning, isNodeDetail, parentTitle, loading, loadFailed, writeError, textBoxesLoadFailed,
+  isPanning, isNodeDetail, missingNode, parentTitle, loading, loadFailed, writeError, textBoxesLoadFailed,
   canAddCanvasItem, canAddTextBox, canUndo, startPan, updateConnectionPointer, pan, stopPan,
   handleWorkspaceClick, zoomAtCenter, fitNodes, openParent, addNode, addTextBox, undoLastNodeChange,
   saveConnectionDescription, selectConnection, deleteConnection, selectNode, startConnection,
@@ -20,7 +20,15 @@ const {
 </script>
 
 <template>
+  <main v-if="missingNode" class="workspace missing-node">
+    <div>
+      <h1 role="alert">노드를 찾을 수 없습니다.</h1>
+      <p>삭제된 노드이거나 현재 계정으로 열 수 없는 링크입니다.</p>
+      <button type="button" @click="openParent">홈으로 돌아가기</button>
+    </div>
+  </main>
   <main
+    v-else
     ref="workspace"
     class="workspace"
     :class="{ 'workspace--panning': isPanning, 'workspace--connecting': sourceId }"
@@ -104,6 +112,20 @@ const {
   overflow: hidden;
   cursor: grab;
   touch-action: none;
+}
+
+.missing-node {
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  text-align: center;
+  cursor: auto;
+  touch-action: auto;
+  overflow: auto;
+}
+
+.missing-node h1 {
+  font-size: 1.25rem;
 }
 
 .workspace--panning {
