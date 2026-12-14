@@ -9,7 +9,7 @@ import { Node, type NodeColor, type NodeTitleColor } from '../models/Node'
 import type { TextBox } from '../models/TextBox'
 import { DeleteNodeCommand } from '../models/DeleteNodeCommand'
 import { UndoHistory } from '../models/UndoHistory'
-import { createTextBox } from '../models/textBoxRepository'
+import { createTextBox, removeTextBox } from '../models/textBoxRepository'
 import { createNode } from '../models/nodeRepository'
 
 import { useCanvasViewport } from './useCanvasViewport'
@@ -370,8 +370,44 @@ export function useWorkspaceInteractions(
     node.startTitleEditing()
   }
 
+  async function deleteTextBox(box: TextBox) {
+    const owner = uid.value
+    if (!owner || treeBusy.value || reparenting.value || !visibleTextBoxes.value.includes(box)) return
+    treeBusy.value = true
+    writeError.value = ''
+    try {
+      await Promise.all(pendingTextWrites)
+      if (uid.value !== owner || !textBoxes.value.includes(box)) return
+      const restore = await removeTextBox(owner, box)
+      if (uid.value !== owner) return
+      const index = textBoxes.value.indexOf(box)
+      if (index < 0) return
+      textBoxes.value.splice(index, 1)
+      undoHistory.record(async () => {
+        if (uid.value !== owner || treeBusy.value) return false
+        treeBusy.value = true
+        writeError.value = ''
+        try {
+          await restore()
+          if (uid.value !== owner) return false
+          textBoxes.value.splice(index, 0, box)
+          return true
+        } catch (error) {
+          if (uid.value === owner) writeError.value = '텍스트 상자 복원 실패. ' + treeError(error)
+          return false
+        } finally {
+          treeBusy.value = false
+        }
+      })
+    } catch (error) {
+      if (uid.value === owner) writeError.value = '텍스트 상자 삭제 실패. ' + treeError(error)
+    } finally {
+      treeBusy.value = false
+    }
+  }
+
   return {
-    treeBusy, orphanParents, recoverOrphans,
+    deleteTextBox, treeBusy, orphanParents, recoverOrphans,
     visibleNodes, visibleTextBoxes, connections, sourceId, selectedConnection, connectionPointer,
     connectionTargetIds, connectionWrite, selectedNodeId, dropTargetId, reparenting, viewX, viewY, zoom,
     isPanning, isNodeDetail, missingNode, parentTitle, loading, loadFailed, writeError, textBoxesLoadFailed,

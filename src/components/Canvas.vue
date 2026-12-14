@@ -45,6 +45,7 @@ const emit = defineEmits<{
   trackTextBoxDrop: [event: PointerEvent]
   finishTextBoxMove: [textBox: TextBox, event: PointerEvent]
   moveTextBoxUp: [textBox: TextBox]
+  deleteTextBox: [textBox: TextBox]
   persistTextBox: [textBox: TextBox]
 }>()
 
@@ -103,6 +104,7 @@ defineExpose({ element })
       @move="emit('trackTextBoxDrop', $event)"
       @move-end="emit('finishTextBoxMove', textBox, $event)"
       @move-up="emit('moveTextBoxUp', textBox)"
+      @delete="emit('deleteTextBox', textBox)"
       @save="emit('persistTextBox', textBox)"
     />
   </div>

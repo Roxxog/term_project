@@ -1,3 +1,4 @@
+import { useRoute } from 'vue-router'
 import { mount, flushPromises } from '@vue/test-utils'
 import HomeView from '../views/HomeView.vue'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -10,11 +11,12 @@ import { deleteTree, recoverParents } from '../models/treeRepository'
 const store = new Map<string, Record<string, unknown>>()
 let failLinks = false
 vi.mock('../auth', () => ({ currentUser: { value: { uid: 'u' } } }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ name: 'home', params: {} }), useRouter: () => ({}) }))
+const route = vi.hoisted(() => ({ name: 'home', params: {} }))
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({}) }))
 vi.mock('../firebase', () => ({ db: {} }))
 vi.mock('firebase/firestore', () => ({
   collection: (_db: unknown, ...parts: string[]) => parts.join('/'),
-  doc: (_db: unknown, ...parts: string[]) => parts.join('/'),
+  doc: (base: unknown, ...parts: string[]) => typeof base === 'string' ? [base, ...parts].join('/') : parts.join('/'),
   getDocs: async (path: string) => ({
     docs: [...store].filter(([ref]) => ref.startsWith(path + '/')).map(([ref, data]) => ({
       id: ref.split('/').pop(), data: () => ({ ...data }),
@@ -25,10 +27,13 @@ vi.mock('firebase/firestore', () => ({
       ref, id: ref.split('/').pop(), data: () => ({ ...data }), get: (key: string) => data[key],
     })),
   }),
-  runTransaction: async (_db: unknown, run: (tx: unknown) => Promise<void>) => {
+  runTransaction: async (_db: unknown, run: (tx: unknown) => Promise<unknown>) => {
     const copy = new Map(store)
-    await run({
-      get: async (ref: string) => ({ exists: () => copy.has(ref), data: () => Object.fromEntries(Object.entries(copy.get(ref) ?? {}).reverse()) }),
+    const result = await run({
+      get: async (ref: string) => {
+        const data = Object.fromEntries(Object.entries(copy.get(ref) ?? {}).reverse())
+        return { exists: () => copy.has(ref), data: () => data }
+      },
       delete: (ref: string) => copy.delete(ref),
       set: (ref: string, data: Record<string, unknown>) => {
         if (failLinks && ref.includes('/connections/')) throw new Error('connection failed')
@@ -37,6 +42,7 @@ vi.mock('firebase/firestore', () => ({
     })
     store.clear()
     copy.forEach((data, key) => store.set(key, data))
+    return result
   },
 }))
 
@@ -124,5 +130,42 @@ it('recovers through the home button, deletes immediately, and undoes without a 
   } finally {
     wrapper.unmount()
     confirm.mockRestore()
+  }
+})
+
+
+it.each([['home', null], ['note', 'd']])('deletes only %s and restores the original document', async (id, parentId) => {
+  Object.assign(useRoute(), { name: parentId ? 'node-detail' : 'home', params: { nodeId: parentId } })
+  const before = new Map(store)
+  const wrapper = mount(HomeView)
+  try {
+    await flushPromises()
+    await wrapper.get('[aria-label="텍스트 상자 삭제"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.canvas-text-box').exists()).toBe(false)
+    expect(store.has('users/u/textBoxes/' + id)).toBe(false)
+    expect(store.size).toBe(before.size - 1)
+    await wrapper.findAll('button').find(b => b.text() === '실행 취소')!.trigger('click')
+    await flushPromises()
+    expect(store).toEqual(before)
+    expect(wrapper.get<HTMLTextAreaElement>('textarea').element.value).toBe('내용')
+  } finally {
+    wrapper.unmount()
+    Object.assign(useRoute(), { name: 'home', params: {} })
+  }
+})
+
+it('keeps the text box visible if its parent changed before deletion', async () => {
+  const wrapper = mount(HomeView)
+  try {
+    await flushPromises()
+    store.set('users/u/textBoxes/home', { parentId: 'b', text: '내용' })
+    await wrapper.get('[aria-label="텍스트 상자 삭제"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('텍스트 상자 삭제 실패')
+    expect(wrapper.find('.canvas-text-box').exists()).toBe(true)
+    expect(store.has('users/u/textBoxes/home')).toBe(true)
+  } finally {
+    wrapper.unmount()
   }
 })

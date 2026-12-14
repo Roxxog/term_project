@@ -166,7 +166,7 @@ it('drops a text box into a node and moves it back to the parent canvas', async 
     const moved = wrapper.get<HTMLElement>('.canvas-text-box')
     expect(moved.element.style.left).toBe('160px')
     expect(moved.get<HTMLTextAreaElement>('textarea').element.value).toBe('노드에 넣을 메모')
-    expect(moved.find('.text-box-actions').exists()).toBe(false)
+    expect(moved.get('.text-box-actions').text()).toBe('삭제')
   } finally {
     wrapper.unmount()
     Object.assign(route, { name: 'home', params: {} })

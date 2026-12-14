@@ -1,4 +1,4 @@
-import { collection, doc, getDocs, setDoc } from 'firebase/firestore'
+import { collection, doc, getDocs, runTransaction, setDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 import { TextBox } from './TextBox'
 
@@ -28,4 +28,21 @@ export async function loadTextBoxes(uid: string) {
 export function saveTextBox(uid: string, textBox: TextBox) {
   const { parentId, text, x, y, width, height } = textBox
   return setDoc(doc(textBoxCollection(uid), textBox.id), { parentId, text, x, y, width, height })
+}
+
+
+export async function removeTextBox(uid: string, box: TextBox) {
+  const ref = doc(textBoxCollection(uid), box.id)
+  const data = await runTransaction(db, async tx => {
+    const snapshot = await tx.get(ref)
+    if (!snapshot.exists() || (snapshot.data().parentId ?? null) !== box.parentId) {
+      throw new Error('Text list changed')
+    }
+    tx.delete(ref)
+    return snapshot.data()
+  })
+  return () => runTransaction(db, async tx => {
+    if ((await tx.get(ref)).exists()) throw new Error('Restore conflict')
+    tx.set(ref, data)
+  })
 }

@@ -3,7 +3,7 @@ import { nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import type { TextBox } from '../models/TextBox'
 
 const props = defineProps<{ textBox: TextBox; zoom: number }>()
-const emit = defineEmits<{ move: [event: PointerEvent]; moveEnd: [event: PointerEvent]; moveUp: []; save: [] }>()
+const emit = defineEmits<{ move: [event: PointerEvent]; moveEnd: [event: PointerEvent]; moveUp: []; delete: []; save: [] }>()
 const input = ref<HTMLTextAreaElement | null>(null)
 
 type TextBoxState = {
@@ -166,8 +166,9 @@ function resizeWithKeyboard(event: KeyboardEvent) {
       @lostpointercapture.stop="state.pointerEnd?.($event)"
       @keydown="state.resizeWithKeyboard?.($event)"
     />
-    <div v-if="textBox.parentId !== null" class="text-box-actions" @pointerdown.stop @dblclick.stop>
-      <button class="workspace-action" type="button" @click="emit('moveUp')">상위로 이동</button>
+    <div class="text-box-actions" @pointerdown.stop @dblclick.stop>
+      <button v-if="textBox.parentId !== null" class="workspace-action" type="button" @click="emit('moveUp')">상위로 이동</button>
+      <button class="workspace-action" type="button" aria-label="텍스트 상자 삭제" @click="flushTextSave(); emit('delete')">삭제</button>
     </div>
   </div>
 </template>
@@ -197,7 +198,8 @@ function resizeWithKeyboard(event: KeyboardEvent) {
 }
 
 .canvas-text-box:focus-within .text-box-actions {
-  display: block;
+  display: flex;
+  gap: 0.375rem;
 }
 
 textarea {

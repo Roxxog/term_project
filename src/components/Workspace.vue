@@ -18,7 +18,7 @@ const {
   saveConnectionDescription, selectConnection, deleteConnection, selectNode, startConnection,
   connectNode, openNode, moveNodeUp, executeDeleteNode, updateDraftTitle, editTitle, confirmTitle,
   changeColor, changeTitleColor, moveNode, finishNodeMove, trackTextBoxDrop, finishTextBoxMove,
-  moveTextBoxUp, persistTextBox,
+  moveTextBoxUp, persistTextBox, deleteTextBox,
 } = useWorkspaceInteractions(workspace, canvas)
 </script>
 
@@ -97,6 +97,7 @@ const {
       @track-text-box-drop="trackTextBoxDrop"
       @finish-text-box-move="finishTextBoxMove"
       @move-text-box-up="moveTextBoxUp"
+      @delete-text-box="deleteTextBox"
       @persist-text-box="persistTextBox"
     />
   </main>
