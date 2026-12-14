@@ -1,12 +1,18 @@
 import { flushPromises, mount } from '@vue/test-utils'
-import { expect, it, vi } from 'vitest'
+import { deleteTree } from '../models/treeRepository'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useRoute, useRouter } from 'vue-router'
 import { Node } from '../models/Node'
 import * as grouping from '../models/groupNodesByParent'
-import { createNode, moveNodesBetweenGroups, removeNode, saveNode, updateNode } from '../models/nodeRepository'
+import { createNode, moveNodesBetweenGroups, saveNode, updateNode } from '../models/nodeRepository'
 import HomeView from '../views/HomeView.vue'
 import { currentUser } from '../auth'
 import { loadConnections, saveConnection, updateConnectionDescription, removeConnection } from '../models/nodeConnectionRepository'
+
+const restoreTree = vi.hoisted(() => vi.fn(async () => {}))
+vi.mock('../models/treeRepository', () => ({ deleteTree: vi.fn(async () => restoreTree) }))
+beforeEach(() => { vi.spyOn(window, 'confirm').mockReturnValue(true) })
+afterEach(() => { vi.restoreAllMocks() })
 
 vi.mock('../auth', async () => {
   const { ref } = await import('vue')
@@ -31,7 +37,7 @@ vi.mock('../models/nodeRepository', () => ({
   }),
   createNode: vi.fn(),
   moveNodesBetweenGroups: vi.fn(async () => {}),
-  removeNode: vi.fn(),
+
   saveNode: vi.fn(),
   updateNode: vi.fn(),
 }))
@@ -44,6 +50,34 @@ vi.mock('../models/nodeConnectionRepository', () => ({
 vi.mock('../models/textBoxRepository', () => ({
   loadTextBoxes: async () => [],
 }))
+
+it('confirms all descendants before deletion and restores the nested canvas', async () => {
+  const wrapper = mount(HomeView)
+  const route = useRoute()
+  const action = () => wrapper.get('[aria-label="노드 삭제"]').trigger('click')
+  try {
+    await flushPromises()
+    await wrapper.get('[data-node-id="a"]').trigger('keydown', { key: 'Enter' })
+    vi.mocked(window.confirm).mockReturnValueOnce(false)
+    vi.mocked(deleteTree).mockClear()
+    await action()
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('노드 4개'))
+    expect(deleteTree).not.toHaveBeenCalled()
+    await action()
+    await flushPromises()
+    expect(wrapper.find('[data-node-id="a"]').exists()).toBe(false)
+    expect(wrapper.find('[data-node-id="b"]').exists()).toBe(true)
+    await wrapper.findAll('button').find(button => button.text() === '실행 취소')!.trigger('click')
+    await flushPromises()
+    Object.assign(route, { name: 'node-detail', params: { nodeId: 'child' } })
+    await flushPromises()
+    expect(wrapper.find('[data-node-id="grandchild"]').exists()).toBe(true)
+    expect(wrapper.find('[data-node-id="peer"]').exists()).toBe(true)
+  } finally {
+    wrapper.unmount()
+    Object.assign(route, { name: 'home', params: {} })
+  }
+})
 
 it('clears the node selection when the workspace background is clicked', async () => {
   const wrapper = mount(HomeView)
@@ -109,13 +143,12 @@ it('undoes a node creation and restores a deleted node with its original data', 
     await wrapper.get('[data-node-id="b"]').trigger('keydown', { key: 'Enter' })
     await wrapper.get('[aria-label="노드 삭제"]').trigger('click')
     await flushPromises()
-    expect(removeNode).toHaveBeenLastCalledWith('owner', 'b')
+    expect(window.confirm).not.toHaveBeenCalled()
+    expect(deleteTree).toHaveBeenLastCalledWith('owner', expect.objectContaining({ ids: new Set(['b']) }), new Set(['b']))
     expect(wrapper.find('[data-node-id="b"]').exists()).toBe(false)
     await undo().trigger('click')
     await flushPromises()
-    expect(saveNode).toHaveBeenLastCalledWith(
-      'owner', expect.objectContaining({ id: 'b', title: 'b', parentId: null, x: 100, y: 0 }), {},
-    )
+    expect(restoreTree).toHaveBeenCalled()
     expect(wrapper.get<HTMLElement>('[data-node-id="b"]').element.style.left).toBe('100px')
     expect(undo().element.disabled).toBe(true)
   } finally {
@@ -390,6 +423,7 @@ it('creates and removes individual connections while preserving their nodes', as
     await target.trigger('keydown', { key: 'Enter' })
     await wrapper.get('[aria-label="노드 삭제"]').trigger('click')
     await flushPromises()
+    expect(window.confirm).not.toHaveBeenCalled()
     expect(wrapper.find('[aria-label="a ↔ b 연결선"]').exists()).toBe(false)
     expect(wrapper.find('[aria-label="a ↔ c 연결선"]').exists()).toBe(true)
   } finally {

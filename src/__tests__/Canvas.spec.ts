@@ -8,6 +8,8 @@ import { TextBox } from '../models/TextBox'
 import { loadTextBoxes, saveTextBox } from '../models/textBoxRepository'
 import HomeView from '../views/HomeView.vue'
 
+vi.mock('../models/treeRepository', () => ({}))
+
 vi.mock('../auth', async () => {
   const { ref } = await import('vue')
   return { currentUser: ref({ uid: 'owner' }) }

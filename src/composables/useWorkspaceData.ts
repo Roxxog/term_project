@@ -1,4 +1,5 @@
 import { computed, ref, watch, type Ref } from 'vue'
+import { availableLinks } from '../models/nodeTree'
 import { groupNodesByParent } from '../models/groupNodesByParent'
 import type { Node } from '../models/Node'
 import type { NodeConnection } from '../models/nodeConnectionRepository'
@@ -21,6 +22,7 @@ export function useWorkspaceData(
   const loading = ref(false)
   const loadFailed = ref(false)
   const writeError = ref('')
+  let hiddenLinks: NodeConnection[] = []
   const deleting = new Set<string>()
   const savedNodeIds = new Set<string>()
   const pendingNodeWrites = new WeakMap<Node, Promise<boolean>>()
@@ -29,6 +31,7 @@ export function useWorkspaceData(
     let active = true
     onCleanup(() => { active = false })
     resetInteractions()
+    hiddenLinks = []
     nodes.value = []
     textBoxes.value = []
     textBoxesLoading.value = !!owner
@@ -56,7 +59,8 @@ export function useWorkspaceData(
         for (const node of savedNodes) savedNodeIds.add(node.id)
         nodes.value = savedNodes
         nodesByParent.value = groupNodesByParent(savedNodes)
-        connections.value = savedConnections.filter(({ from, to }) => savedNodeIds.has(from) && savedNodeIds.has(to))
+        connections.value = availableLinks(savedConnections, savedNodeIds)
+        hiddenLinks = savedConnections.filter(({ from, to }) => !savedNodeIds.has(from) || !savedNodeIds.has(to))
       }
     } catch {
       if (active) loadFailed.value = true
@@ -94,16 +98,28 @@ export function useWorkspaceData(
     }
   }
 
+  const pendingTextWrites = new Set<Promise<void>>()
+
   async function persistTextBox(textBox: TextBox) {
     const owner = uid.value
     if (!owner || !textBoxes.value.includes(textBox)) return
+    const write = saveTextBox(owner, textBox)
+    pendingTextWrites.add(write)
     try {
-      await saveTextBox(owner, textBox)
+      await write
     } catch {
       if (uid.value === owner && textBoxes.value.includes(textBox)) {
         writeError.value = '텍스트 상자를 저장하지 못했습니다. 네트워크와 접근 권한을 확인해 주세요.'
       }
+    } finally {
+      pendingTextWrites.delete(write)
     }
+  }
+
+  function revealRecoveredLinks() {
+    const revealed = availableLinks(hiddenLinks, savedNodeIds)
+    connections.value.push(...revealed)
+    hiddenLinks = hiddenLinks.filter(link => !revealed.includes(link))
   }
 
   function addToParentGroup(node: Node) {
@@ -125,6 +141,6 @@ export function useWorkspaceData(
   return {
     nodes, textBoxes, nodesByParent, nodesById, loading, loadFailed, textBoxesLoading,
     textBoxesLoadFailed, writeError, deleting, savedNodeIds, pendingNodeWrites,
-    persistNode, persistTextBox, addToParentGroup, removeFromParentGroup,
+    revealRecoveredLinks, pendingTextWrites, persistNode, persistTextBox, addToParentGroup, removeFromParentGroup,
   }
 }

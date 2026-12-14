@@ -3,10 +3,13 @@ import { computed, ref } from 'vue'
 import Canvas from './Canvas.vue'
 import { useWorkspaceInteractions } from '../composables/useWorkspaceInteractions'
 
+defineOptions({ name: 'NodeWorkspace' })
+
 const workspace = ref<HTMLElement | null>(null)
 const canvasView = ref<InstanceType<typeof Canvas> | null>(null)
 const canvas = computed(() => canvasView.value?.element ?? null)
 const {
+  treeBusy, orphanParents, recoverOrphans,
   visibleNodes, visibleTextBoxes, connections, sourceId, selectedConnection, connectionPointer,
   connectionTargetIds, connectionWrite, selectedNodeId, dropTargetId, reparenting, viewX, viewY, zoom,
   isPanning, isNodeDetail, missingNode, parentTitle, loading, loadFailed, writeError, textBoxesLoadFailed,
@@ -30,6 +33,7 @@ const {
   <main
     v-else
     ref="workspace"
+    :inert="treeBusy"
     class="workspace"
     :class="{ 'workspace--panning': isPanning, 'workspace--connecting': sourceId }"
     aria-label="학습 작업 공간"
@@ -53,6 +57,9 @@ const {
         :disabled="!canUndo"
         @click="undoLastNodeChange"
       >실행 취소</button>
+      <button v-if="!isNodeDetail && orphanParents.length" type="button" @click="recoverOrphans">
+        부모 없는 항목 복구 ({{ orphanParents.length }}그룹)
+      </button>
       <button type="button" :disabled="!canAddTextBox" @click="addTextBox">텍스트 추가</button>
     </div>
     <Canvas
@@ -95,7 +102,8 @@ const {
   </main>
   <!-- 기존 설명 화면은 텍스트 객체 기능을 추가할 때까지 숨깁니다. -->
   <!-- <RouterView /> -->
-  <p v-if="loadFailed" class="storage-status" role="alert">노드와 연결선을 불러오지 못했습니다. 설정을 확인하고 새로고침해 주세요.</p>
+  <p v-if="treeBusy" class="storage-status" role="status">변경사항을 처리하고 있습니다…</p>
+  <p v-else-if="loadFailed" class="storage-status" role="alert">노드와 연결선을 불러오지 못했습니다. 설정을 확인하고 새로고침해 주세요.</p>
   <div v-else-if="writeError" class="storage-status" role="alert">
     {{ writeError }} <button type="button" @click="writeError = ''">닫기</button>
   </div>

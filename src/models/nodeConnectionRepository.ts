@@ -1,4 +1,4 @@
-import { collection, deleteDoc, doc, getDocs, query, runTransaction, updateDoc, where } from 'firebase/firestore'
+import { collection, deleteDoc, doc, getDocs, runTransaction, updateDoc } from 'firebase/firestore'
 import { db } from '../firebase'
 
 export type NodeConnection = { from: string; to: string; description?: string }
@@ -40,13 +40,4 @@ export function updateConnectionDescription(uid: string, connection: NodeConnect
 
 export function removeConnection(uid: string, connection: NodeConnection) {
   return deleteDoc(connectionDocument(uid, connection))
-}
-
-export async function findNodeConnectionDocuments(uid: string, nodeId: string) {
-  const connections = connectionCollection(uid)
-  const [outgoing, incoming] = await Promise.all([
-    getDocs(query(connections, where('from', '==', nodeId))),
-    getDocs(query(connections, where('to', '==', nodeId))),
-  ])
-  return [...outgoing.docs, ...incoming.docs]
 }

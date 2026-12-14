@@ -1,19 +1,36 @@
-import { computed, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useNodeConnections } from './useNodeConnections'
 import type { NodeConnection } from '../models/nodeConnectionRepository'
 import { currentUser } from '../auth'
-import type { Node, NodeColor, NodeTitleColor } from '../models/Node'
+import { collectTree, missingParents } from '../models/nodeTree'
+import { deleteTree, recoverParents } from '../models/treeRepository'
+import { Node, type NodeColor, type NodeTitleColor } from '../models/Node'
 import type { TextBox } from '../models/TextBox'
 import { DeleteNodeCommand } from '../models/DeleteNodeCommand'
 import { UndoHistory } from '../models/UndoHistory'
 import { createTextBox } from '../models/textBoxRepository'
-import { createNode, removeNode, saveNode } from '../models/nodeRepository'
+import { createNode } from '../models/nodeRepository'
 
 import { useCanvasViewport } from './useCanvasViewport'
 import { useWorkspaceData } from './useWorkspaceData'
 import { useCanvasItemMovement } from './useCanvasItemMovement'
 import { useWorkspaceConnectionWrites } from './useWorkspaceConnectionWrites'
+
+function treeError(error: unknown) {
+  const reasons: Record<string, string> = {
+    'Node list changed': '노드 목록이나 위치가 달라졌습니다.',
+    'Text list changed': '텍스트 상자 목록이 달라졌습니다.',
+    'Connection list changed': '연결선 목록이 달라졌습니다.',
+    'Document changed': '처리 중 데이터가 변경되었습니다.',
+    'Parent already restored': '이미 복구된 부모가 있습니다.',
+    'Restore conflict': '같은 ID의 문서가 이미 있습니다.',
+    'Cyclic node hierarchy': '노드가 자기 자신을 포함하고 있습니다.',
+  }
+  if (error instanceof Error && 'code' in error) return 'Firebase 오류 (' + String(error.code) + ')'
+  if (error instanceof Error && reasons[error.message]) return reasons[error.message]
+  return '작업 중 오류가 발생했습니다.'
+}
 
 export function useWorkspaceInteractions(
   workspace: Readonly<Ref<HTMLElement | null>>,
@@ -34,7 +51,7 @@ export function useWorkspaceInteractions(
   const {
     nodes, textBoxes, nodesByParent, nodesById, loading, loadFailed, textBoxesLoading,
     textBoxesLoadFailed, writeError, deleting, savedNodeIds, pendingNodeWrites,
-    persistNode, persistTextBox, addToParentGroup, removeFromParentGroup,
+    revealRecoveredLinks, pendingTextWrites, persistNode, persistTextBox, addToParentGroup, removeFromParentGroup,
   } = useWorkspaceData(uid, connections, () => {
     undoHistory.clear()
     nodeConnections.reset()
@@ -195,47 +212,103 @@ export function useWorkspaceInteractions(
     }
   }
 
-  async function deleteNode(id: string): Promise<(() => Promise<boolean>) | null> {
-    const owner = uid.value
-    const node = nodesById.value.get(id)
-    if (!owner || !node || connectionWrite.value || reparenting.value || deleting.has(id)) return null
+  const treeBusy = ref(false)
+  const orphanParents = computed(() =>
+    loading.value || loadFailed.value || textBoxesLoading.value || textBoxesLoadFailed.value
+      ? [] : missingParents(nodes.value, textBoxes.value),
+  )
 
-    deleting.add(id)
+  async function recoverOrphans() {
+    const owner = uid.value
+    if (!owner || treeBusy.value || !orphanParents.value.length || reparenting.value) return
+    if (!window.confirm('사라진 부모마다 홈에 복구용 노드를 만듭니다. 기존 하위 항목은 그대로 유지됩니다. 계속할까요?')) return
+    const right = nodes.value.reduce((max, n) => n.parentId === null ? Math.max(max, n.x + 260) : max, 0)
+    const parents = orphanParents.value.map((id, i) => {
+      const parent = new Node(id)
+      parent.draftTitle = '복구된 항목 ' + (i + 1)
+      parent.confirmTitle()
+      parent.moveTo(right, i * 180)
+      return parent
+    })
+    treeBusy.value = true
+    writeError.value = ''
     try {
-      await pendingNodeWrites.get(node)
-      if (uid.value !== owner || nodesById.value.get(id) !== node) return null
-      const wasSaved = savedNodeIds.has(id)
-      if (wasSaved) await removeNode(owner, id)
-      if (uid.value !== owner || nodesById.value.get(id) !== node) return null
-      savedNodeIds.delete(id)
-      removeFromParentGroup(node)
-      nodes.value = nodes.value.filter((node) => node.id !== id)
-      nodeConnections.removeNode(id)
-      if (selectedNodeId.value === id) selectedNodeId.value = null
-      return () => restoreDeletedNode(owner, node, wasSaved)
-    } catch {
-      if (uid.value === owner) writeError.value = '노드를 삭제하지 못했습니다. 다시 시도해 주세요.'
-      return null
+      await recoverParents(owner, parents)
+      if (uid.value !== owner) return
+      for (const parent of parents) {
+        nodes.value.push(parent)
+        savedNodeIds.add(parent.id)
+        addToParentGroup(parent)
+      }
+      revealRecoveredLinks()
+      await nextTick()
+      fitNodes()
+    } catch (error) {
+      if (uid.value === owner) writeError.value = '복구 실패. ' + treeError(error)
     } finally {
-      deleting.delete(id)
+      treeBusy.value = false
     }
   }
 
-  async function restoreDeletedNode(owner: string, node: Node, wasSaved: boolean) {
-    if (uid.value !== owner || nodesById.value.has(node.id)) return false
-    reparenting.value = node.id
+  async function deleteNode(id: string) {
+    const owner = uid.value
+    const node = nodesById.value.get(id)
+    if (!owner || !node || connectionWrite.value || reparenting.value || treeBusy.value) return null
+    if (textBoxesLoading.value || textBoxesLoadFailed.value) {
+      writeError.value = '텍스트 상자 조회가 완료되어야 삭제할 수 있습니다. 조회 실패 시 새로고침해 주세요.'
+      return null
+    }
+    treeBusy.value = true
+    writeError.value = ''
     try {
-      if (wasSaved) await saveNode(owner, node, {})
-      if (uid.value !== owner) return false
-      nodes.value.push(node)
-      addToParentGroup(node)
-      if (wasSaved) savedNodeIds.add(node.id)
-      return true
-    } catch {
-      if (uid.value === owner) writeError.value = '삭제한 노드를 복원하지 못했습니다. 다시 시도해 주세요.'
-      return false
+      const tree = collectTree(node, nodesByParent.value, textBoxes.value, connections.value)
+      const { nodes: removed, boxes, links, ids } = tree
+      if (removed.length > 1 || boxes.length > 0) {
+        const detail = '선택한 노드 포함 노드 ' + removed.length + '개, 텍스트 상자 ' + boxes.length + '개, 연결선 ' + links.length + '개'
+        if (!window.confirm(detail + '를 삭제할까요?')) return null
+      }
+      await Promise.all([...removed.map(n => pendingNodeWrites.get(n)), ...pendingTextWrites])
+      if (uid.value !== owner || nodesById.value.get(id) !== node) return null
+      for (const key of ids) deleting.add(key)
+      const saved = new Set(removed.filter(n => savedNodeIds.has(n.id)).map(n => n.id))
+      const restore = await deleteTree(owner, tree, saved)
+      if (uid.value !== owner) return null
+      for (const item of removed) {
+        savedNodeIds.delete(item.id)
+        removeFromParentGroup(item)
+        nodeConnections.removeNode(item.id)
+      }
+      nodes.value = nodes.value.filter(n => !ids.has(n.id))
+      textBoxes.value = textBoxes.value.filter(box => !boxes.includes(box))
+      selectedNodeId.value = null
+      return async () => {
+        if (uid.value !== owner || treeBusy.value || removed.some(n => nodesById.value.has(n.id))) return false
+        treeBusy.value = true
+        writeError.value = ''
+        try {
+          await restore()
+          if (uid.value !== owner) return false
+          for (const item of removed) {
+            nodes.value.push(item)
+            addToParentGroup(item)
+            if (saved.has(item.id)) savedNodeIds.add(item.id)
+          }
+          textBoxes.value.push(...boxes)
+          connections.value.push(...links)
+          return true
+        } catch (error) {
+          if (uid.value === owner) writeError.value = '복원 미완료. ' + treeError(error) + ' 실행 취소를 다시 눌러 주세요.'
+          return false
+        } finally {
+          treeBusy.value = false
+        }
+      }
+    } catch (error) {
+      if (uid.value === owner) writeError.value = '삭제 실패. ' + treeError(error)
+      return null
     } finally {
-      reparenting.value = null
+      deleting.clear()
+      treeBusy.value = false
     }
   }
 
@@ -298,6 +371,7 @@ export function useWorkspaceInteractions(
   }
 
   return {
+    treeBusy, orphanParents, recoverOrphans,
     visibleNodes, visibleTextBoxes, connections, sourceId, selectedConnection, connectionPointer,
     connectionTargetIds, connectionWrite, selectedNodeId, dropTargetId, reparenting, viewX, viewY, zoom,
     isPanning, isNodeDetail, missingNode, parentTitle, loading, loadFailed, writeError, textBoxesLoadFailed,
